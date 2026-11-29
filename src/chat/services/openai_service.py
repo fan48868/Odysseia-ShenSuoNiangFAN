@@ -209,12 +209,14 @@ class OpenAIService:
         ] = None,
     ) -> Dict[str, Any]:
         """
-        对“网络层请求失败”(httpx.RequestError)自动重试 1 次。
+        对“网络层请求失败”(httpx.RequestError) 与 429 限流自动重试。
 
-        - 仅重试 httpx.RequestError（连接/超时/DNS/TLS 等）
-        - 第 2 次仍失败则抛出，由上层统一 return 错误信息
+        - 最多尝试 3 次，重试间隔固定 8 秒
+        - httpx.RequestError（连接/超时/DNS/TLS 等）与 429 均视为失败并重试
+        - 最后一次仍失败则抛出，由上层统一 return 错误信息
         """
-        max_attempts = 2
+        max_attempts = 3
+        retry_delay_seconds = 8
 
         for attempt in range(max_attempts):
             try:
@@ -227,21 +229,38 @@ class OpenAIService:
                     raise
 
                 err_fields = self._build_request_error_log_fields(e)
-                retry_delay_seconds = 2**attempt
                 log.warning(
-                        "[%s] 网络层请求失败，自动重试 1 次 | exc_type=%s | exc_str=%s | "
-                        "cause_type=%s | request_method=%s | request_url=%s | retry_in=%ss",
-                        channel_label,
-                        err_fields["exc_type"],
-                        err_fields["exc_str"],
-                        err_fields["cause_type"],
-                        err_fields["request_method"],
-                        err_fields["request_url"],
-                        retry_delay_seconds,
-                    )
+                    "[%s] 网络层请求失败，自动重试 | 尝试 %s/%s | exc_type=%s | exc_str=%s | "
+                    "cause_type=%s | request_method=%s | request_url=%s | retry_in=%ss",
+                    channel_label,
+                    attempt + 1,
+                    max_attempts,
+                    err_fields["exc_type"],
+                    err_fields["exc_str"],
+                    err_fields["cause_type"],
+                    err_fields["request_method"],
+                    err_fields["request_url"],
+                    retry_delay_seconds,
+                )
                 if on_retry is not None:
                     await on_retry(attempt, e)
 
+                await asyncio.sleep(retry_delay_seconds)
+            except httpx.HTTPStatusError as e:
+                # 429 限流同样视为失败并重试
+                if getattr(e.response, "status_code", None) != 429:
+                    raise
+                if attempt >= max_attempts - 1:
+                    raise
+
+                log.warning(
+                    "[%s] 命中 429 限流，自动重试 | 尝试 %s/%s | retry_in=%ss | url=%s",
+                    channel_label,
+                    attempt + 1,
+                    max_attempts,
+                    retry_delay_seconds,
+                    str(e.request.url) if e.request is not None else "",
+                )
                 await asyncio.sleep(retry_delay_seconds)
 
     async def generate_simple_text(
