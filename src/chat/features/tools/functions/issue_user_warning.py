@@ -1,48 +1,13 @@
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 from datetime import datetime, timezone, timedelta
 import random
-import discord
-from src.chat.features.tools.tool_metadata import tool_metadata
 
-from src import config
+from src.chat.features.tools.tool_metadata import tool_metadata
 from src.chat.utils.database import chat_db_manager
 from src.chat.config import chat_config
 
 log = logging.getLogger(__name__)
-
-
-async def _is_admin_or_dev(
-    user_id: Optional[str], guild: Optional[discord.Guild], bot: Optional[discord.Client]
-) -> bool:
-    """判断目标用户是否为管理员（开发者用户 ID 或 管理员角色）。"""
-    if not user_id:
-        return False
-    try:
-        uid = int(user_id)
-    except (TypeError, ValueError):
-        return False
-
-    # 开发者用户 ID（管理员本人）
-    if uid in config.DEVELOPER_USER_IDS:
-        return True
-
-    # 管理员角色 ID：需要查该用户在服务器里的实际角色
-    if config.ADMIN_ROLE_IDS:
-        member = None
-        if guild is not None:
-            member = guild.get_member(uid)
-            if member is None and bot is not None:
-                try:
-                    member = await guild.fetch_member(uid)
-                except Exception:
-                    member = None
-        if member is not None:
-            member_roles = {role.id for role in getattr(member, "roles", [])}
-            if member_roles & config.ADMIN_ROLE_IDS:
-                return True
-
-    return False
 
 
 @tool_metadata(
@@ -51,7 +16,6 @@ async def _is_admin_or_dev(
     emoji="🛡️",
     category="工具",
 )
-# （如果你用到了工具装饰器,记得加上 @tool_metadata）
 async def issue_user_warning(**kwargs) -> Dict[str, Any]:
     """
     当用户的言论严重违反规定时,调用此工具可以暂时禁止他们与你对话。
@@ -85,19 +49,6 @@ async def issue_user_warning(**kwargs) -> Dict[str, Any]:
     if not guild_id:
         log.warning("缺少 guild_id,无法执行封禁操作。")
         return {"error": "Guild ID is missing, cannot issue a ban."}
-
-    # --- 最高权限豁免检查：管理员/开发者不执行警告，且不回传其 ID 给大模型 ---
-    bot = kwargs.get("bot")
-    guild = kwargs.get("guild")
-    if await _is_admin_or_dev(user_id_str, guild, bot):
-        log.info(f"用户 {user_id_str} 为管理员/开发者，跳过警告操作。")
-        return {
-            "status": "exempt",
-            "message": "此用户不受警告规则限制。",
-            "duration_minutes": 0,
-            "current_warnings": 0,
-        }
-    # --- 结束豁免检查 ---
 
     try:
         target_id = int(user_id_str)

@@ -377,7 +377,12 @@ class GeminiService:
         # --- 密钥轮换服务（用于RAG功能）---
         google_api_keys_str = os.getenv("GOOGLE_API_KEYS_LIST", "")
         processed_keys_str = google_api_keys_str.strip().strip('"')
-        api_keys = [key.strip() for key in processed_keys_str.split(",") if key.strip()]
+        # 兼容逗号、换行（.env.example 里是换行分隔）两种写法
+        api_keys = [
+            key.strip()
+            for key in re.split(r"[,\n\r]+", processed_keys_str)
+            if key.strip()
+        ]
 
         if api_keys:
             self.key_rotation_service = KeyRotationService(api_keys)
