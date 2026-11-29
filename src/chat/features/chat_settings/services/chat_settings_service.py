@@ -231,34 +231,6 @@ class ChatSettingsService:
         """设置全局AI模型。"""
         await self.db_manager.set_global_setting("ai_model", model)
 
-    async def get_current_summary_model(self) -> str:
-        """Get the current personal-memory summary model."""
-        return app_config.get_summary_model()
-
-    async def set_summary_model(self, model: str) -> bool:
-        """Persist the summary model to the current process and the root .env file."""
-        normalized_model = str(model or "").strip()
-        if not normalized_model:
-            raise ValueError("SUMMARY_MODEL cannot be empty.")
-
-        os.environ["SUMMARY_MODEL"] = normalized_model
-
-        env_path = self._get_env_path()
-        try:
-            os.makedirs(os.path.dirname(env_path), exist_ok=True)
-            set_key(
-                env_path,
-                "SUMMARY_MODEL",
-                normalized_model,
-                quote_mode="always",
-                encoding="utf-8",
-            )
-            load_dotenv(env_path, override=True, encoding="utf-8")
-            return True
-        except Exception as e:
-            log.warning("写回 .env 失败（将仅本次进程生效）: %s", e, exc_info=True)
-            return False
-
     # --- 运行时配置热更新 ---
 
     def get_personal_memory_config(self) -> Dict[str, Any]:

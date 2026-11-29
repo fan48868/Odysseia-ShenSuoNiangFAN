@@ -573,7 +573,6 @@ class ChatSettingsView(View):
     async def on_ai_model_settings(self, interaction: Interaction):
         """打开AI模型设置模态框。"""
         current_model = await self.service.get_current_ai_model()
-        current_summary_model = await self.service.get_current_summary_model()
         summary_custom = await self.service.get_summary_custom_config()
         available_models = self.service.get_available_ai_models()
 
@@ -581,27 +580,13 @@ class ChatSettingsView(View):
             modal_interaction: Interaction, settings: Dict[str, Any]
         ):
             new_model = (settings.get("ai_model") or "").strip()
-            new_summary_model = (settings.get("summary_model") or "").strip()
             if not new_model:
                 await modal_interaction.response.send_message(
                     "❌ 没有选择任何模型。", ephemeral=True
                 )
                 return
-            if not new_summary_model:
-                await modal_interaction.response.send_message(
-                    "❌ 没有填写记忆摘要模型。", ephemeral=True
-                )
-                return
 
             normalized_model = "custom" if new_model.lower() == "custom" else new_model
-            normalized_summary_model = (
-                "custom"
-                if new_summary_model.lower() == "custom"
-                else new_summary_model
-            )
-            summary_persisted = await self.service.set_summary_model(
-                normalized_summary_model
-            )
 
             custom_url = (settings.get("summary_custom_url") or "").strip()
             custom_key = (settings.get("summary_custom_api_key") or "").strip()
@@ -610,18 +595,14 @@ class ChatSettingsView(View):
                 custom_url, custom_key, custom_model_name
             )
 
-            summary_persist_note = (
-                "✅ 已写入 `.env` 并立即生效"
-                if summary_persisted
-                else "⚠️ 写入 `.env` 失败，已仅对当前进程生效（重启后可能失效）"
-            )
-            custom_note = (
-                f"✅ 自定义摘要端点已保存（`{custom_model_name or normalized_summary_model}`）"
-                if custom_url and custom_key
-                else "ℹ️ 未启用自定义摘要端点（按摘要模型自动路由）"
-            )
-            if custom_url and custom_key and not custom_persisted:
-                custom_note = "⚠️ 自定义摘要端点仅对当前进程生效（`.env` 写入失败）"
+            if custom_url and custom_key and custom_model_name:
+                custom_note = (
+                    f"✅ 记忆总结自定义端点已保存（`{custom_model_name}`）"
+                    if custom_persisted
+                    else "⚠️ 记忆总结自定义端点仅对当前进程生效（`.env` 写入失败）"
+                )
+            else:
+                custom_note = "⚠️ 记忆总结自定义端点未填完整，总结将被跳过"
 
             # custom 模型：立即切换，然后弹出可选配置提示
             if normalized_model == "custom":
@@ -632,10 +613,8 @@ class ChatSettingsView(View):
                 )
                 await modal_interaction.response.send_message(
                     (
-                        "✅ 已切换到 **custom** 聊天模型，并同步更新记忆摘要模型。\n"
+                        "✅ 已切换到 **custom** 聊天模型。\n"
                         f"- 聊天模型: `custom`\n"
-                        f"- 记忆摘要模型: `{normalized_summary_model}`\n"
-                        f"- 摘要模型持久化: {summary_persist_note}\n"
                         f"- {custom_note}\n"
                         "可以配置 `CUSTOM_MODEL_URL` / `CUSTOM_MODEL_API_KEY` / `CUSTOM_MODEL_NAME`。\n"
                         "`CUSTOM_MODEL_API_KEY` 支持直接填写 key，或填写 `/data/*.json` 文件路径（会自动映射到 `/app/data`）。"
@@ -648,10 +627,8 @@ class ChatSettingsView(View):
             await self.service.set_ai_model(normalized_model)
             await modal_interaction.response.send_message(
                 (
-                    "✅ 已成功切换模型。\n"
+                    "✅ 已成功切换聊天模型。\n"
                     f"- 聊天模型: `{normalized_model}`\n"
-                    f"- 记忆摘要模型: `{normalized_summary_model}`\n"
-                    f"- 摘要模型持久化: {summary_persist_note}\n"
                     f"- {custom_note}"
                 ),
                 ephemeral=True,
@@ -660,7 +637,6 @@ class ChatSettingsView(View):
         modal = AIModelSettingsModal(
             title="更换全局AI模型",
             current_model=current_model,
-            current_summary_model=current_summary_model,
             summary_custom_url=summary_custom.get("base_url", ""),
             summary_custom_api_key=summary_custom.get("api_key", ""),
             summary_custom_model_name=summary_custom.get("model_name", ""),

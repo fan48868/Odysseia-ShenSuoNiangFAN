@@ -14,7 +14,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "..", "src"))
 # --- 延后导入 ---
 # 现在可以安全地导入项目模块了
 from chat.services.gemini_service import gemini_service  # noqa
-from chat.config.chat_config import SUMMARY_MODEL, GEMINI_SUMMARY_GEN_CONFIG  # noqa
+from chat.config.chat_config import GEMINI_SUMMARY_GEN_CONFIG  # noqa
 
 
 # --- 配置 ---

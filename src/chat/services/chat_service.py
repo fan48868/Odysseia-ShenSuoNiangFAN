@@ -606,7 +606,7 @@ class ChatService:
             # 世界书搜索关闭 或 direct模式：跳过向量搜索
             if not wb_enabled or mem_mode == "direct":
                 entries = [card_entry] if card_entry else []
-                return entries, None, []
+                return entries, None, None
 
             from src.chat.services.regex_service import regex_service
             import re as _re
@@ -646,7 +646,7 @@ class ChatService:
             else:
                 log.debug("用户 %s 无名片，跳过名片注入。", author_id)
 
-            return entries, summarized_query, embedding
+            return entries, summarized_query, embedding or None
 
         try:
             (

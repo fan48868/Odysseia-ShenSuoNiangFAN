@@ -41,32 +41,22 @@ HIDDEN_TOOLS = [""]
 # 定义要使用的 Gemini 模型名称
 GEMINI_MODEL = "gemini-2.5-flash"
 
-# 用于个人记忆摘要的模型。
-SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "deepseek-v4-flash")
-
-
-def get_summary_model() -> str:
-    """Get the current summary model from the live process environment."""
-    summary_model = str(os.environ.get("SUMMARY_MODEL", SUMMARY_MODEL) or "").strip()
-    return summary_model or SUMMARY_MODEL
-
-
 def get_summary_custom_config() -> Optional[Dict[str, str]]:
     """
-    记忆总结专用的自定义 OpenAI 兼容端点配置（可选）。
+    记忆总结专用的自定义 OpenAI 兼容端点配置。
 
-    当配置了 SUMMARY_CUSTOM_URL 和 SUMMARY_CUSTOM_API_KEY 时，总结会直接走该端点，
-    不再根据 SUMMARY_MODEL 自动路由。
+    需要同时配置 SUMMARY_CUSTOM_URL、SUMMARY_CUSTOM_API_KEY 和
+    SUMMARY_CUSTOM_MODEL_NAME，否则返回 None（总结将跳过）。
     """
     base_url = str(os.environ.get("SUMMARY_CUSTOM_URL", "") or "").strip()
     api_key = str(os.environ.get("SUMMARY_CUSTOM_API_KEY", "") or "").strip()
     model_name = str(os.environ.get("SUMMARY_CUSTOM_MODEL_NAME", "") or "").strip()
-    if not base_url or not api_key:
+    if not base_url or not api_key or not model_name:
         return None
     return {
         "base_url": base_url,
         "api_key": api_key,
-        "model_name": model_name or get_summary_model(),
+        "model_name": model_name,
     }
 
 # --- 自定义 Gemini 端点配置 ---
