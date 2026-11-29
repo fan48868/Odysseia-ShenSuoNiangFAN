@@ -7,6 +7,7 @@ from typing import Optional, Dict, Callable, Any, List, Tuple
 import discord
 from google.genai import types
 
+from src import config
 from src.chat.config.chat_config import HIDDEN_TOOLS
 from src.chat.features.tools.services.user_tool_settings_service import (
     user_tool_settings_service,
@@ -151,6 +152,26 @@ class ToolService:
             skipped_tools.append(tool_name)
 
         return filtered_tools, skipped_tools
+
+    async def filter_tools_for_user(
+        self, tools: List[Callable], user_id: Optional[int]
+    ) -> List[Callable]:
+        """
+        针对具体用户过滤工具：开发者本人不下发 issue_user_warning，
+        避免大模型对管理员执行警告。
+        """
+        if user_id is None:
+            return tools
+        try:
+            if int(user_id) in config.DEVELOPER_USER_IDS:
+                return [
+                    tool
+                    for tool in tools
+                    if getattr(tool, "__name__", "") != "issue_user_warning"
+                ]
+        except (TypeError, ValueError):
+            pass
+        return tools
 
     async def is_tool_globally_enabled(self, tool_name: str) -> bool:
         """检查某个工具当前是否处于全局启用状态。"""

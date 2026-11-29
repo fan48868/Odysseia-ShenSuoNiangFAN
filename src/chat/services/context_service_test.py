@@ -858,7 +858,7 @@ class ContextServiceTest:
         channel_id: int,
         user_id: int,
         guild_id: int,
-        limit: int = chat_config.CHANNEL_MEMORY_CONFIG["formatted_history_limit"],
+        limit: Optional[int] = None,
         exclude_message_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
@@ -866,6 +866,10 @@ class ContextServiceTest:
         此方法将历史消息与用户的最新消息分离，以引导模型只回复最新内容。
         """
         del user_id, guild_id
+        if limit is None:
+            limit = int(
+                chat_config.CHANNEL_MEMORY_CONFIG.get("formatted_history_limit", 30)
+            )
 
         if not self.bot:
             log.error("ContextServiceTest 的 bot 实例未设置，无法获取频道消息历史。")

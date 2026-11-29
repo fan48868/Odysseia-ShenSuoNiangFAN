@@ -715,10 +715,30 @@ class PromptService:
             )
             final_conversation.append({"role": "model", "parts": ["我想起来了。"]})
 
+        # 读取记忆注入模式（从数据库 global_settings）
+        _mem_mode = "vector_fallback"  # 默认
+        try:
+            from src.chat.features.chat_settings.services.chat_settings_service import (
+                chat_settings_service,
+            )
+            mem_mode_raw = await chat_settings_service.db_manager.get_global_setting(
+                "memory_injection_mode"
+            )
+            _mem_mode = (mem_mode_raw or "vector_fallback").strip().lower()
+            if _mem_mode not in {"vector", "vector_fallback", "direct", "none"}:
+                _mem_mode = "vector_fallback"
+        except Exception:
+            pass
+
         # 注入个人记忆（策略：近期动态全量原文注入 + 长期记忆向量召回）
         # Part A：近期动态（全量原文，不向量化）
         recent_dynamics_text = ""
-        if personal_summary and isinstance(personal_summary, str) and personal_summary.strip():
+        if (
+            _mem_mode != "none"
+            and personal_summary
+            and isinstance(personal_summary, str)
+            and personal_summary.strip()
+        ):
             try:
                 recent_match = re.search(
                     r"###\s*近期动态\s*\n(.*?)(?=\n###\s|\Z)",
@@ -732,28 +752,18 @@ class PromptService:
                 recent_dynamics_text = ""
 
         # Part B：长期记忆
-        # 读取记忆注入模式（从数据库 global_settings）
-        _mem_mode = "vector_fallback"  # 默认
-        try:
-            from src.chat.features.chat_settings.services.chat_settings_service import (
-                chat_settings_service,
-            )
-            mem_mode_raw = await chat_settings_service.db_manager.get_global_setting(
-                "memory_injection_mode"
-            )
-            _mem_mode = (mem_mode_raw or "vector_fallback").strip().lower()
-            if _mem_mode not in {"vector", "vector_fallback", "direct"}:
-                _mem_mode = "vector_fallback"
-        except Exception:
-            pass
-
         query_text_for_retrieval = (retrieval_query_text or message or "").strip()
 
         long_term_lines: List[str] = []
         long_term_hits: List[Dict[str, Any]] = []
 
+        # 不注入模式：跳过近期动态与长期记忆召回
+        if _mem_mode == "none":
+            log.info("记忆注入模式: 不注入，跳过个人记忆。")
+            use_long_term_fallback = False
+            fallback_reason = "none"
         # direct 模式：跳过向量，直接从摘要提取
-        if _mem_mode == "direct":
+        elif _mem_mode == "direct":
             log.info("记忆注入模式: 直接注入，跳过向量召回。")
             use_long_term_fallback = True
             fallback_reason = "direct_mode"

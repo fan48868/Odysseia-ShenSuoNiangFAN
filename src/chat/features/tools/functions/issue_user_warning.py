@@ -1,19 +1,49 @@
-import os
 import logging
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 from datetime import datetime, timezone, timedelta
 import random
 import discord
 from src.chat.features.tools.tool_metadata import tool_metadata
 
+from src import config
 from src.chat.utils.database import chat_db_manager
 from src.chat.config import chat_config
 
 log = logging.getLogger(__name__)
 
-# --- 核心修改：从 .env 读取豁免 ID 列表 ---
-_admin_roles_env = os.getenv("ADMIN_ROLE_IDS", "")
-ADMIN_ROLE_IDS = {role_id.strip() for role_id in _admin_roles_env.split(",") if role_id.strip()}
+
+async def _is_admin_or_dev(
+    user_id: Optional[str], guild: Optional[discord.Guild], bot: Optional[discord.Client]
+) -> bool:
+    """判断目标用户是否为管理员（开发者用户 ID 或 管理员角色）。"""
+    if not user_id:
+        return False
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+
+    # 开发者用户 ID（管理员本人）
+    if uid in config.DEVELOPER_USER_IDS:
+        return True
+
+    # 管理员角色 ID：需要查该用户在服务器里的实际角色
+    if config.ADMIN_ROLE_IDS:
+        member = None
+        if guild is not None:
+            member = guild.get_member(uid)
+            if member is None and bot is not None:
+                try:
+                    member = await guild.fetch_member(uid)
+                except Exception:
+                    member = None
+        if member is not None:
+            member_roles = {role.id for role in getattr(member, "roles", [])}
+            if member_roles & config.ADMIN_ROLE_IDS:
+                return True
+
+    return False
+
 
 @tool_metadata(
     name="警告工具",
@@ -37,7 +67,6 @@ async def issue_user_warning(**kwargs) -> Dict[str, Any]:
     [注意事项]
     - 此工具仅针对用户的**直接输入**。如果敏感内容由其他工具返回,不属于用户违规,**严禁**使用此工具。
     - 此工具仅用于封禁当前对话的用户, 系统会自动获取用户的数字ID, 禁止手动传递。
-    - 绝对禁止对真正的软软（没有【社区朋友】前缀的软软）尝试使用此工具，连调用的念头都不许有！
 
     Returns:
         一个包含操作结果的字典,用于告知系统后台操作已成功。
@@ -57,15 +86,16 @@ async def issue_user_warning(**kwargs) -> Dict[str, Any]:
         log.warning("缺少 guild_id,无法执行封禁操作。")
         return {"error": "Guild ID is missing, cannot issue a ban."}
 
-    # --- 最高权限豁免检查 ---
-    if user_id_str in ADMIN_ROLE_IDS:
-        log.info(f"用户 {user_id_str} 为豁免用户，跳过警告操作。")
+    # --- 最高权限豁免检查：管理员/开发者不执行警告，且不回传其 ID 给大模型 ---
+    bot = kwargs.get("bot")
+    guild = kwargs.get("guild")
+    if await _is_admin_or_dev(user_id_str, guild, bot):
+        log.info(f"用户 {user_id_str} 为管理员/开发者，跳过警告操作。")
         return {
             "status": "exempt",
-            "user_id": user_id_str,
             "message": "此用户不受警告规则限制。",
             "duration_minutes": 0,
-            "current_warnings": 0
+            "current_warnings": 0,
         }
     # --- 结束豁免检查 ---
 

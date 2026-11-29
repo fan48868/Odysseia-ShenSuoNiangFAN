@@ -76,7 +76,7 @@ if not invalid_key_logger.handlers:
 def _api_key_handler(func: Callable) -> Callable:
     """
     双轨制装饰器：
-    1. generate_embedding -> 强制使用 GOOGLE_API_KEYS_LIST (官方直连)
+    1. generate_embedding -> 优先使用 GOOGLE_API_KEYS_LIST (官方直连)，无官方密钥时回退到自定义通道
     2. 其他方法 (聊天) -> 优先使用 CUSTOM_GEMINI_URL (自定义通道)
     """
     @wraps(func)
@@ -113,10 +113,19 @@ def _api_key_handler(func: Callable) -> Callable:
             return "服务未配置自定义通道，请检查环境变量。（官方 API 已禁用）"
         # =====================================================================
 
-        # [逻辑分流] 决定是否使用自定义通道 (非向量化 且 配置了自定义参数)
-        use_custom_channel = (not is_embedding_task) and bool(self.custom_chat_key) and bool(
-            debug_base_url or self.custom_chat_url
-        )
+        # [逻辑分流] 决定是否使用自定义通道
+        # 聊天任务：配置了自定义参数即走自定义通道
+        # embedding 任务：仅当官方密钥不可用时，回退到自定义通道
+        if is_embedding_task:
+            use_custom_channel = (
+                self.key_rotation_service is None
+                and bool(self.custom_chat_key)
+                and bool(debug_base_url or self.custom_chat_url)
+            )
+        else:
+            use_custom_channel = bool(self.custom_chat_key) and bool(
+                debug_base_url or self.custom_chat_url
+            )
 
         # 定义一个简单的类来模拟 key_obj，用于自定义通道场景
         class MockKeyObj:
@@ -273,6 +282,8 @@ def _api_key_handler(func: Callable) -> Callable:
                             log.error(f"API调用发生错误: {e}", exc_info=True)
                             # 如果是自定义通道报错，直接返回错误提示，不再尝试轮换
                             if use_custom_channel:
+                                if func.__name__ == "generate_embedding":
+                                    return None
                                 return "服务连接失败，请稍后再试。"
                                 
                             await _release_official_key(success=True)
@@ -282,7 +293,9 @@ def _api_key_handler(func: Callable) -> Callable:
 
                 if key_is_invalid:
                     if use_custom_channel:
-                         return "配置的自定义 API Key 无效。"
+                        if func.__name__ == "generate_embedding":
+                            return None
+                        return "配置的自定义 API Key 无效。"
                     continue # 官方通道：换下一个 Key 重试
 
                 if key_should_be_cooled_down:
@@ -756,17 +769,14 @@ class GeminiService:
             self.last_called_tools = list(self.openai_service.last_called_tools)
             return result
 
-        # --- MODIFIED: 自定义模型失败不再回退官方 API，最多重试 2 次 ---
+        # 自定义模型：最多重试 3 次，不成功不回退官方 API
         if model_name and model_name in app_config.CUSTOM_GEMINI_ENDPOINTS:
-            log.info(f"检测到自定义模型 '{model_name}'，将尝试使用自定义端点（最多 2 次）。")
-            max_attempts = 2  # ← 改为 2 次重试
-            last_exception = None
-            for attempt in range(max_attempts):
+            max_attempts = 3
+            retry_interval = 8  # 重试间隔（秒）
+            for attempt in range(1, max_attempts + 1):
                 try:
-                    log.info(
-                        f"尝试使用自定义端点 '{model_name}' (尝试 {attempt + 1}/{max_attempts})"
-                    )
-                    result = await self._generate_with_custom_endpoint(
+                    log.info(f"使用自定义端点 '{model_name}'（尝试 {attempt}/{max_attempts}）")
+                    return await self._generate_with_custom_endpoint(
                         user_id=user_id,
                         guild_id=guild_id,
                         message=message,
@@ -789,19 +799,12 @@ class GeminiService:
                         rag_timeout_fallback=rag_timeout_fallback,
                         text_context=text_context,
                     )
-                    return result
                 except Exception as e:
-                    last_exception = e
-                    log.warning(
-                        f"使用自定义端点 '{model_name}' (尝试 {attempt + 1}/{max_attempts}) 失败: {e}"
-                    )
-                    if attempt < max_attempts - 1:
-                        await asyncio.sleep(1)  # 重试前等待
-            log.error(
-                f"自定义端点 '{model_name}' 重试 {max_attempts} 次均失败，不再回退官方 API。"
-            )
+                    log.warning(f"自定义端点 '{model_name}'（尝试 {attempt}/{max_attempts}）失败: {e}")
+                    if attempt < max_attempts:
+                        await asyncio.sleep(retry_interval)
+            log.error(f"自定义端点 '{model_name}' 重试 {max_attempts} 次均失败，不再回退官方 API。")
             return "呜哇，自定义端点遇到了一点问题，稍微休息一下再试试吧～"
-        # --- END OF MODIFIED BLOCK ---
 
         # 如果模型既不是 OpenAI 兼容，也不是自定义端点，直接拒绝
         log.error(f"模型 '{model_name}' 不在已知端点列表中且未启用官方回退，无法处理。")
@@ -1155,6 +1158,10 @@ class GeminiService:
                     len(globally_skipped_tools),
                     ", ".join(globally_skipped_tools),
                 )
+
+            dynamic_tools = await self.tool_service.filter_tools_for_user(
+                dynamic_tools, user_id
+            )
 
             disabled_in_gemini = {
                 "analyze_image_with_gemini_pro",
@@ -1728,8 +1735,10 @@ class GeminiService:
         log.info(f"已清除用户 {user_id} 在服务器 {guild_id} 的对话上下文")
 
     def is_available(self) -> bool:
-        """检查AI服务是否可用"""
-        return self.key_rotation_service is not None
+        """检查AI服务是否可用（官方密钥或自定义通道任一可用即可）。"""
+        if self.key_rotation_service is not None:
+            return True
+        return bool(self.custom_chat_key and self.custom_chat_url)
 
     @_api_key_handler
     async def generate_text_with_image(

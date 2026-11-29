@@ -22,11 +22,9 @@ from src.chat.services.event_service import event_service
 from src.chat.features.chat_settings.ui.ai_model_settings_modal import (
     AIModelSettingsModal,
 )
+from src.chat.features.chat_settings.ui.config_edit_modal import ConfigEditModal
 from src.chat.features.personal_memory.services.personal_memory_service import (
     personal_memory_service,
-)
-from src.chat.features.chat_settings.ui.memory_settings_modal import (
-    MemorySettingsModal,
 )
 from src.chat.features.chat_settings.ui.custom_model_config_view import (
     CustomModelConfigView,
@@ -43,6 +41,7 @@ _MEMORY_INJECTION_MODE_KEY = "memory_injection_mode"
 _MEMORY_MODE_VECTOR = "vector"          # 向量召回：Top20相关 + 随机10条
 _MEMORY_MODE_VECTOR_FALLBACK = "vector_fallback"  # 向量召回 + 兜底：超时自动回退到直接注入
 _MEMORY_MODE_DIRECT = "direct"          # 直接注入：不走向量，直接从摘要提取
+_MEMORY_MODE_NONE = "none"              # 不注入：跳过个人记忆注入
 
 _WORLD_BOOK_SEARCH_KEY = "world_book_search_enabled"
 _TTS_MODE_LEGACY = "legacy"  # tts_tool (edge_tts)
@@ -137,7 +136,7 @@ class ChatSettingsView(View):
         self.dm_enabled = dm_raw.lower() == "true" if dm_raw is not None else True
 
         mem_raw = await self.service.db_manager.get_global_setting(_MEMORY_INJECTION_MODE_KEY)
-        if mem_raw and mem_raw.strip() in {_MEMORY_MODE_VECTOR, _MEMORY_MODE_VECTOR_FALLBACK, _MEMORY_MODE_DIRECT}:
+        if mem_raw and mem_raw.strip() in {_MEMORY_MODE_VECTOR, _MEMORY_MODE_VECTOR_FALLBACK, _MEMORY_MODE_DIRECT, _MEMORY_MODE_NONE}:
             self.memory_injection_mode = mem_raw.strip()
 
         wb_raw = await self.service.db_manager.get_global_setting(_WORLD_BOOK_SEARCH_KEY)
@@ -187,37 +186,56 @@ class ChatSettingsView(View):
         """根据当前设置创建并添加所有UI组件。"""
         self.clear_items()
 
-        # 全局开关 (第 0 行)
+        # 第 0 行：快捷开关
         global_chat_enabled = self.settings.get("global", {}).get("chat_enabled", True)
         self.add_item(
             Button(
-                label=f"聊天总开关: {'开' if global_chat_enabled else '关'}",
+                label=f"聊天: {'开' if global_chat_enabled else '关'}",
                 style=ButtonStyle.green if global_chat_enabled else ButtonStyle.red,
                 custom_id="global_chat_toggle",
                 row=0,
             )
         )
-
         self.add_item(
             Button(
-                label=f"私信开关: {'开' if self.dm_enabled else '关'}",
+                label=f"私信: {'开' if self.dm_enabled else '关'}",
                 style=ButtonStyle.green if self.dm_enabled else ButtonStyle.red,
                 custom_id="global_dm_toggle",
                 row=0,
             )
         )
-
-        # 更换AI模型按钮（第 0 行）
         self.add_item(
             Button(
-                label="更换AI模型",
+                label=f"向量搜索: {'开' if self.world_book_enabled else '关'}",
+                style=ButtonStyle.green if self.world_book_enabled else ButtonStyle.red,
+                custom_id="world_book_toggle",
+                row=0,
+            )
+        )
+        self.add_item(
+            Button(
+                label=f"记忆总结: {'开' if self.summary_enabled else '关'}",
+                style=ButtonStyle.green if self.summary_enabled else ButtonStyle.red,
+                custom_id="summary_toggle",
+                row=0,
+            )
+        )
+        _mem_short = {
+            _MEMORY_MODE_VECTOR: "向量",
+            _MEMORY_MODE_VECTOR_FALLBACK: "向量+兜底",
+            _MEMORY_MODE_DIRECT: "直接注入",
+            _MEMORY_MODE_NONE: "不注入",
+        }
+        self.add_item(
+            Button(
+                label=f"记忆: {_mem_short.get(self.memory_injection_mode, '?')}",
                 style=ButtonStyle.secondary,
-                custom_id="ai_model_settings",
+                custom_id="memory_mode_cycle",
                 row=0,
             )
         )
 
-        # 活动派系选择器（第 1 行）
+        # 第 1 行：活动派系选择器
         if self.factions:
             faction_options = [
                 SelectOption(
@@ -245,46 +263,54 @@ class ChatSettingsView(View):
             faction_select.callback = self.on_faction_select
             self.add_item(faction_select)
 
-        # 分类/频道合并选择器（第 2 行）
+        # 第 2 行：分类/频道合并选择器
         if self.entity_paginator:
             self.add_item(self.entity_paginator.create_select(row=2))
 
-        # 第 3 行：分页按钮（最多2个） + 两个设置按钮
+        # 第 3 行：分页按钮 + 模型 + Token
         if self.entity_paginator:
             for btn in self.entity_paginator.get_buttons(row=3):
                 self.add_item(btn)
 
         self.add_item(
             Button(
-                label=f"记忆总结: {'开' if self.summary_enabled else '关'} (每{self.summary_threshold}条)",
-                style=ButtonStyle.green if self.summary_enabled else ButtonStyle.red,
-                custom_id="summary_toggle",
-                row=3,
-            )
-        )
-        self.add_item(
-            Button(
-                label=f"修改阈值: {self.summary_threshold}条",
+                label="更换AI模型",
                 style=ButtonStyle.secondary,
-                custom_id="memory_settings",
+                custom_id="ai_model_settings",
                 row=3,
             )
         )
         self.add_item(
             Button(
-                label="今日 Token 统计",
+                label="今日Token",
                 style=ButtonStyle.secondary,
                 custom_id="show_token_usage",
                 row=3,
             )
         )
 
-        # 第 4 行：TTS + 提示词 + 供应商 + 世界书 + 记忆注入
+        # 第 4 行：各类配置入口
         self.add_item(
             Button(
-                label="切换TTS",
+                label=f"记忆设置(每{self.summary_threshold}条)",
                 style=ButtonStyle.secondary,
-                custom_id="tts_settings",
+                custom_id="memory_settings",
+                row=4,
+            )
+        )
+        self.add_item(
+            Button(
+                label="频道记忆",
+                style=ButtonStyle.secondary,
+                custom_id="channel_memory_settings",
+                row=4,
+            )
+        )
+        self.add_item(
+            Button(
+                label="模型生成",
+                style=ButtonStyle.secondary,
+                custom_id="model_generation_settings",
                 row=4,
             )
         )
@@ -298,22 +324,9 @@ class ChatSettingsView(View):
         )
         self.add_item(
             Button(
-                label=f"向量搜索: {'开' if self.world_book_enabled else '关'}",
-                style=ButtonStyle.green if self.world_book_enabled else ButtonStyle.red,
-                custom_id="world_book_toggle",
-                row=4,
-            )
-        )
-        _mem_short = {
-            _MEMORY_MODE_VECTOR: "向量",
-            _MEMORY_MODE_VECTOR_FALLBACK: "向量+兜底",
-            _MEMORY_MODE_DIRECT: "直接注入",
-        }
-        self.add_item(
-            Button(
-                label=f"记忆: {_mem_short.get(self.memory_injection_mode, '?')}",
+                label="切换TTS",
                 style=ButtonStyle.secondary,
-                custom_id="memory_mode_cycle",
+                custom_id="tts_settings",
                 row=4,
             )
         )
@@ -345,6 +358,10 @@ class ChatSettingsView(View):
             await self.on_show_token_usage(interaction)
         elif custom_id == "memory_settings":
             await self.on_memory_settings(interaction)
+        elif custom_id == "channel_memory_settings":
+            await self.on_channel_memory_settings(interaction)
+        elif custom_id == "model_generation_settings":
+            await self.on_model_generation_settings(interaction)
         elif custom_id == "summary_toggle":
             await self.on_summary_toggle(interaction)
         elif custom_id == "tts_settings":
@@ -404,7 +421,7 @@ class ChatSettingsView(View):
 
     async def on_memory_mode_cycle(self, interaction: Interaction):
         """循环切换记忆注入模式。"""
-        modes = [_MEMORY_MODE_VECTOR, _MEMORY_MODE_VECTOR_FALLBACK, _MEMORY_MODE_DIRECT]
+        modes = [_MEMORY_MODE_VECTOR, _MEMORY_MODE_VECTOR_FALLBACK, _MEMORY_MODE_DIRECT, _MEMORY_MODE_NONE]
         current_idx = modes.index(self.memory_injection_mode) if self.memory_injection_mode in modes else 1
         new_mode = modes[(current_idx + 1) % len(modes)]
         await self.service.db_manager.set_global_setting(_MEMORY_INJECTION_MODE_KEY, new_mode)
@@ -557,6 +574,7 @@ class ChatSettingsView(View):
         """打开AI模型设置模态框。"""
         current_model = await self.service.get_current_ai_model()
         current_summary_model = await self.service.get_current_summary_model()
+        summary_custom = await self.service.get_summary_custom_config()
         available_models = self.service.get_available_ai_models()
 
         async def modal_callback(
@@ -584,11 +602,26 @@ class ChatSettingsView(View):
             summary_persisted = await self.service.set_summary_model(
                 normalized_summary_model
             )
+
+            custom_url = (settings.get("summary_custom_url") or "").strip()
+            custom_key = (settings.get("summary_custom_api_key") or "").strip()
+            custom_model_name = (settings.get("summary_custom_model_name") or "").strip()
+            custom_persisted = await self.service.set_summary_custom_config(
+                custom_url, custom_key, custom_model_name
+            )
+
             summary_persist_note = (
                 "✅ 已写入 `.env` 并立即生效"
                 if summary_persisted
                 else "⚠️ 写入 `.env` 失败，已仅对当前进程生效（重启后可能失效）"
             )
+            custom_note = (
+                f"✅ 自定义摘要端点已保存（`{custom_model_name or normalized_summary_model}`）"
+                if custom_url and custom_key
+                else "ℹ️ 未启用自定义摘要端点（按摘要模型自动路由）"
+            )
+            if custom_url and custom_key and not custom_persisted:
+                custom_note = "⚠️ 自定义摘要端点仅对当前进程生效（`.env` 写入失败）"
 
             # custom 模型：立即切换，然后弹出可选配置提示
             if normalized_model == "custom":
@@ -603,9 +636,9 @@ class ChatSettingsView(View):
                         f"- 聊天模型: `custom`\n"
                         f"- 记忆摘要模型: `{normalized_summary_model}`\n"
                         f"- 摘要模型持久化: {summary_persist_note}\n"
+                        f"- {custom_note}\n"
                         "可以配置 `CUSTOM_MODEL_URL` / `CUSTOM_MODEL_API_KEY` / `CUSTOM_MODEL_NAME`。\n"
-                        "`CUSTOM_MODEL_API_KEY` 支持直接填写 key，或填写 `/data/*.json` 文件路径（会自动映射到 `/app/data`）。\n"
-                        "点击下方按钮打开配置窗口（默认值将从项目根目录 `.env` 读取）。"
+                        "`CUSTOM_MODEL_API_KEY` 支持直接填写 key，或填写 `/data/*.json` 文件路径（会自动映射到 `/app/data`）。"
                     ),
                     view=view,
                     ephemeral=True,
@@ -618,7 +651,8 @@ class ChatSettingsView(View):
                     "✅ 已成功切换模型。\n"
                     f"- 聊天模型: `{normalized_model}`\n"
                     f"- 记忆摘要模型: `{normalized_summary_model}`\n"
-                    f"- 摘要模型持久化: {summary_persist_note}"
+                    f"- 摘要模型持久化: {summary_persist_note}\n"
+                    f"- {custom_note}"
                 ),
                 ephemeral=True,
             )
@@ -627,6 +661,9 @@ class ChatSettingsView(View):
             title="更换全局AI模型",
             current_model=current_model,
             current_summary_model=current_summary_model,
+            summary_custom_url=summary_custom.get("base_url", ""),
+            summary_custom_api_key=summary_custom.get("api_key", ""),
+            summary_custom_model_name=summary_custom.get("model_name", ""),
             available_models=available_models,
             on_submit_callback=modal_callback,
         )
@@ -646,30 +683,120 @@ class ChatSettingsView(View):
         await self._update_view(interaction)
 
     async def on_memory_settings(self, interaction: Interaction):
-        """打开记忆总结频率设置模态框。"""
-        current_threshold = personal_memory_service.get_summary_threshold()
+        """打开个人记忆配置模态框（合并原“修改阈值”）。"""
+        cfg = self.service.get_personal_memory_config()
+        fields = [
+            ("summary_threshold", "总结阈值(条)", cfg.get("summary_threshold", 20)),
+            ("vector_recall_top_k", "向量召回相关条数", cfg.get("vector_recall_top_k", 20)),
+            ("vector_recall_random_k", "向量召回随机条数", cfg.get("vector_recall_random_k", 10)),
+            ("direct_inject_limit", "直接注入最大条数", cfg.get("direct_inject_limit", 30)),
+            ("semantic_dedupe_max_distance", "语义去重距离阈值", cfg.get("semantic_dedupe_max_distance", 0.12)),
+        ]
 
-        async def modal_callback(
-            modal_interaction: Interaction, settings: Dict[str, Any]
-        ):
-            new_threshold = settings.get("threshold")
-            if new_threshold is not None:
-                personal_memory_service.set_summary_threshold(new_threshold)
+        async def modal_callback(modal_interaction: Interaction, values: Dict[str, str]):
+            try:
+                parsed = {
+                    "summary_threshold": int(values["summary_threshold"]),
+                    "vector_recall_top_k": int(values["vector_recall_top_k"]),
+                    "vector_recall_random_k": int(values["vector_recall_random_k"]),
+                    "direct_inject_limit": int(values["direct_inject_limit"]),
+                    "semantic_dedupe_max_distance": float(
+                        values["semantic_dedupe_max_distance"]
+                    ),
+                }
+            except ValueError:
                 await modal_interaction.response.send_message(
-                    f"✅ 已成功将记忆总结阈值更新为: **{new_threshold}** 条消息", ephemeral=True
+                    "❌ 请填写有效的数字。", ephemeral=True
                 )
-                # 刷新主面板以显示新阈值
-                if self.message:
-                    new_view = await ChatSettingsView.create(interaction)
-                    new_view.message = self.message
-                    await self.message.edit(view=new_view)
+                return
 
-        modal = MemorySettingsModal(
-            title="设置记忆总结频率",
-            current_threshold=current_threshold,
+            await self.service.update_personal_memory_config(parsed)
+            await modal_interaction.response.send_message(
+                "✅ 个人记忆配置已更新。", ephemeral=True
+            )
+            await self._refresh_view(interaction)
+
+        modal = ConfigEditModal(
+            title="个人记忆配置",
+            fields=fields,
             on_submit_callback=modal_callback,
         )
         await interaction.response.send_modal(modal)
+
+    async def on_channel_memory_settings(self, interaction: Interaction):
+        """打开频道记忆配置模态框。"""
+        cfg = self.service.get_channel_memory_config()
+        fields = [
+            ("raw_history_limit", "原始消息读取条数", cfg.get("raw_history_limit", 30)),
+            ("formatted_history_limit", "模型读取条数", cfg.get("formatted_history_limit", 30)),
+        ]
+
+        async def modal_callback(modal_interaction: Interaction, values: Dict[str, str]):
+            try:
+                parsed = {
+                    "raw_history_limit": int(values["raw_history_limit"]),
+                    "formatted_history_limit": int(values["formatted_history_limit"]),
+                }
+            except ValueError:
+                await modal_interaction.response.send_message(
+                    "❌ 请填写有效的整数。", ephemeral=True
+                )
+                return
+
+            await self.service.update_channel_memory_config(parsed)
+            await modal_interaction.response.send_message(
+                "✅ 频道记忆配置已更新。", ephemeral=True
+            )
+
+        modal = ConfigEditModal(
+            title="频道记忆配置",
+            fields=fields,
+            on_submit_callback=modal_callback,
+        )
+        await interaction.response.send_modal(modal)
+
+    async def on_model_generation_settings(self, interaction: Interaction):
+        """打开模型生成默认配置模态框。"""
+        cfg = self.service.get_model_generation_default()
+        fields = [
+            ("temperature", "temperature 温度", cfg.get("temperature", 1.1)),
+            ("top_p", "top_p", cfg.get("top_p", 0.95)),
+            ("top_k", "top_k", cfg.get("top_k", 40)),
+            ("max_output_tokens", "最大输出 tokens", cfg.get("max_output_tokens", 8192)),
+        ]
+
+        async def modal_callback(modal_interaction: Interaction, values: Dict[str, str]):
+            try:
+                parsed = {
+                    "temperature": float(values["temperature"]),
+                    "top_p": float(values["top_p"]),
+                    "top_k": int(values["top_k"]),
+                    "max_output_tokens": int(values["max_output_tokens"]),
+                }
+            except ValueError:
+                await modal_interaction.response.send_message(
+                    "❌ 请填写有效的数字。", ephemeral=True
+                )
+                return
+
+            await self.service.update_model_generation_default(parsed)
+            await modal_interaction.response.send_message(
+                "✅ 模型生成默认配置已更新。", ephemeral=True
+            )
+
+        modal = ConfigEditModal(
+            title="模型生成默认配置",
+            fields=fields,
+            on_submit_callback=modal_callback,
+        )
+        await interaction.response.send_modal(modal)
+
+    async def _refresh_view(self, interaction: Interaction):
+        """刷新主设置面板。"""
+        if self.message:
+            new_view = await ChatSettingsView.create(interaction)
+            new_view.message = self.message
+            await self.message.edit(view=new_view)
 
     async def on_show_token_usage(self, interaction: Interaction):
         """显示今天的 Token 使用情况。"""

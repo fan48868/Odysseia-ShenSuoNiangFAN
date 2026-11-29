@@ -630,6 +630,10 @@ class OpenAIService:
                     ", ".join(globally_skipped_tools),
                 )
 
+            dynamic_tools = await self.tool_service.filter_tools_for_user(
+                dynamic_tools, user_id
+            )
+
         _PY_TYPE_MAP = {
             str: "string",
             int: "integer",

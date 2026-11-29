@@ -259,6 +259,81 @@ class ChatSettingsService:
             log.warning("写回 .env 失败（将仅本次进程生效）: %s", e, exc_info=True)
             return False
 
+    # --- 运行时配置热更新 ---
+
+    def get_personal_memory_config(self) -> Dict[str, Any]:
+        """返回当前个人记忆配置的副本。"""
+        return dict(app_config.PERSONAL_MEMORY_CONFIG)
+
+    def get_channel_memory_config(self) -> Dict[str, Any]:
+        """返回当前频道记忆配置的副本。"""
+        return dict(app_config.CHANNEL_MEMORY_CONFIG)
+
+    def get_model_generation_default(self) -> Dict[str, Any]:
+        """返回当前模型生成默认配置的副本。"""
+        return dict(app_config.MODEL_GENERATION_CONFIG.get("default", {}))
+
+    async def update_personal_memory_config(
+        self, values: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """热更新个人记忆配置（进程内生效）。"""
+        cfg = app_config.PERSONAL_MEMORY_CONFIG
+        for key, value in values.items():
+            cfg[key] = value
+        return dict(cfg)
+
+    async def update_channel_memory_config(
+        self, values: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """热更新频道记忆配置（进程内生效）。"""
+        cfg = app_config.CHANNEL_MEMORY_CONFIG
+        for key, value in values.items():
+            cfg[key] = value
+        return dict(cfg)
+
+    async def update_model_generation_default(
+        self, values: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """热更新模型生成默认配置（进程内生效）。"""
+        cfg = app_config.MODEL_GENERATION_CONFIG.setdefault("default", {})
+        for key, value in values.items():
+            cfg[key] = value
+        return dict(cfg)
+
+    async def get_summary_custom_config(self) -> Dict[str, str]:
+        """返回记忆总结的自定义端点配置。"""
+        cfg = app_config.get_summary_custom_config()
+        if cfg:
+            return cfg
+        return {"base_url": "", "api_key": "", "model_name": ""}
+
+    async def set_summary_custom_config(
+        self, base_url: str, api_key: str, model_name: str
+    ) -> bool:
+        """持久化记忆总结的自定义端点配置到进程环境与根 .env 文件。"""
+        os.environ["SUMMARY_CUSTOM_URL"] = base_url
+        os.environ["SUMMARY_CUSTOM_API_KEY"] = api_key
+        os.environ["SUMMARY_CUSTOM_MODEL_NAME"] = model_name
+
+        env_path = self._get_env_path()
+        try:
+            os.makedirs(os.path.dirname(env_path), exist_ok=True)
+            for key, value in (
+                ("SUMMARY_CUSTOM_URL", base_url),
+                ("SUMMARY_CUSTOM_API_KEY", api_key),
+                ("SUMMARY_CUSTOM_MODEL_NAME", model_name),
+            ):
+                set_key(env_path, key, value, quote_mode="always", encoding="utf-8")
+            load_dotenv(env_path, override=True, encoding="utf-8")
+            return True
+        except Exception as e:
+            log.warning(
+                "写回 SUMMARY_CUSTOM_* 到 .env 失败（将仅本次进程生效）: %s",
+                e,
+                exc_info=True,
+            )
+            return False
+
     # --- AI Model Usage ---
 
     async def increment_model_usage(self, model_name: str) -> None:

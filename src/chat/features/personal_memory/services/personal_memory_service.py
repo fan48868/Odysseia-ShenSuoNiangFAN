@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Optional, Any, List
+from typing import Optional, Any, Dict, List
 import re
 import datetime
 from sqlalchemy.future import select
@@ -10,6 +10,7 @@ from src.database.models import CommunityMemberProfile
 from src.chat.config.chat_config import (
     PROMPT_CONFIG,
     get_summary_model,
+    get_summary_custom_config,
     GEMINI_SUMMARY_GEN_CONFIG,
     PERSONAL_MEMORY_CONFIG,
 )
@@ -158,6 +159,45 @@ class PersonalMemoryService:
         if history_to_summarize:
             await self._summarize_memory(user_id, history_to_summarize)
 
+    async def _generate_summary_with_custom_endpoint(
+        self,
+        prompt: str,
+        generation_config: Dict[str, Any],
+        custom_config: Dict[str, str],
+    ) -> Optional[str]:
+        """使用 SUMMARY_CUSTOM_URL 指定的 OpenAI 兼容端点生成记忆摘要。"""
+        import httpx
+
+        base_url = str(custom_config["base_url"]).rstrip("/")
+        api_url = (
+            base_url
+            if base_url.endswith("/chat/completions")
+            else f"{base_url}/chat/completions"
+        )
+        payload = {
+            "model": custom_config["model_name"],
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": generation_config.get("temperature", 1.3),
+            "top_p": generation_config.get("top_p", 0.95),
+            "max_tokens": generation_config.get("max_output_tokens", 8192),
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {custom_config['api_key']}",
+        }
+        async with httpx.AsyncClient(timeout=120.0) as http_client:
+            response = await http_client.post(api_url, json=payload, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+
+        choices = data.get("choices") or []
+        if not choices:
+            return None
+        content = choices[0].get("message", {}).get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        return None
+
     async def _summarize_memory(
         self,
         user_id: int,
@@ -226,12 +266,20 @@ class PersonalMemoryService:
         added_long_lines = []
         new_recent_lines = []
 
+        summary_custom_config = get_summary_custom_config()
         for attempt in range(max_retries):
-            ai_response = await gemini_service.generate_simple_response(
-                prompt=final_prompt,
-                generation_config=GEMINI_SUMMARY_GEN_CONFIG,
-                model_name=get_summary_model(),
-            )
+            if summary_custom_config:
+                ai_response = await self._generate_summary_with_custom_endpoint(
+                    prompt=final_prompt,
+                    generation_config=GEMINI_SUMMARY_GEN_CONFIG,
+                    custom_config=summary_custom_config,
+                )
+            else:
+                ai_response = await gemini_service.generate_simple_response(
+                    prompt=final_prompt,
+                    generation_config=GEMINI_SUMMARY_GEN_CONFIG,
+                    model_name=get_summary_model(),
+                )
 
             if ai_response:
                 break

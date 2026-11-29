@@ -590,7 +590,7 @@ class ChatService:
             "memory_injection_mode"
         )
         mem_mode = (mem_mode_raw or "vector_fallback").strip().lower()
-        if mem_mode not in {"vector", "vector_fallback", "direct"}:
+        if mem_mode not in {"vector", "vector_fallback", "direct", "none"}:
             mem_mode = "vector_fallback"
 
         # 读取世界书向量搜索开关（控制世界书+其他人名片向量搜索）

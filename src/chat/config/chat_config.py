@@ -5,6 +5,8 @@
 """
 
 import os
+from typing import Dict, Optional
+
 from src.config import _parse_ids
 
 # --- Chat 功能总开关 ---
@@ -47,6 +49,25 @@ def get_summary_model() -> str:
     """Get the current summary model from the live process environment."""
     summary_model = str(os.environ.get("SUMMARY_MODEL", SUMMARY_MODEL) or "").strip()
     return summary_model or SUMMARY_MODEL
+
+
+def get_summary_custom_config() -> Optional[Dict[str, str]]:
+    """
+    记忆总结专用的自定义 OpenAI 兼容端点配置（可选）。
+
+    当配置了 SUMMARY_CUSTOM_URL 和 SUMMARY_CUSTOM_API_KEY 时，总结会直接走该端点，
+    不再根据 SUMMARY_MODEL 自动路由。
+    """
+    base_url = str(os.environ.get("SUMMARY_CUSTOM_URL", "") or "").strip()
+    api_key = str(os.environ.get("SUMMARY_CUSTOM_API_KEY", "") or "").strip()
+    model_name = str(os.environ.get("SUMMARY_CUSTOM_MODEL_NAME", "") or "").strip()
+    if not base_url or not api_key:
+        return None
+    return {
+        "base_url": base_url,
+        "api_key": api_key,
+        "model_name": model_name or get_summary_model(),
+    }
 
 # --- 自定义 Gemini 端点配置 ---
 # 用于通过自定义 URL (例如公益站) 调用模型
@@ -146,10 +167,8 @@ WORLD_BOOK_RAG_CONFIG = {
 }
 
 # --- 模型生成配置 ---
-# 为不同的模型别名定义独立的生成参数。
-# Key 是我们在代码中使用的模型别名 (例如 "gemini-3-flash-custom")。
+# 所有模型统一使用默认生成参数（可在聊天设置中热更新）。
 MODEL_GENERATION_CONFIG = {
-    # 默认配置，当找不到特定模型配置时使用
     "default": {
         "temperature": 1.1,
         "top_p": 0.95,
@@ -160,38 +179,6 @@ MODEL_GENERATION_CONFIG = {
             "thinking_budget": -1,  # 默认使用动态思考预算
         },
     },
-    # 为 gemini-3-flash-preview 模型定制的配置
-    "gemini-3-flash-custom": {
-        "temperature": 1,
-        "top_p": 0.95,
-        "top_k": 40,
-        "max_output_tokens": 6000,
-        "thinking_config": {
-            "include_thoughts": False,
-            "thinking_level": "Medium",  # 使用新的思考等级设置
-        },
-    },
-    "deepseek-v4-flash": {
-        "temperature": 1.3,
-        "top_p": 0.95,
-        "top_k": 40,
-        "max_output_tokens": 8192,
-    },
-    "deepseek-v4-pro": {
-        "temperature": 1.1,
-        "top_p": 0.95,
-        "top_k": 40,
-        "max_output_tokens": 8192,
-    },
-    "kimi-k2.5": {
-        "temperature": 0.6,
-    },
-    "custom":{
-        "temperature": 1,
-    },
-
-    # 你可以在这里为其他模型添加更多自定义配置
-    # "gemini-2.5-pro-custom": { ... },
 }
 
 # --- 消息设置 ---
