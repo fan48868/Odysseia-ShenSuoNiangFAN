@@ -76,7 +76,7 @@ if not invalid_key_logger.handlers:
 def _api_key_handler(func: Callable) -> Callable:
     """
     双轨制装饰器：
-    1. generate_embedding -> 优先使用 GOOGLE_API_KEYS_LIST (官方直连)，无官方密钥时回退到自定义通道
+    1. generate_embedding -> 强制使用 GOOGLE_API_KEYS_LIST (官方直连)
     2. 其他方法 (聊天) -> 优先使用 CUSTOM_GEMINI_URL (自定义通道)
     """
     @wraps(func)
@@ -113,19 +113,10 @@ def _api_key_handler(func: Callable) -> Callable:
             return "服务未配置自定义通道，请检查环境变量。（官方 API 已禁用）"
         # =====================================================================
 
-        # [逻辑分流] 决定是否使用自定义通道
-        # 聊天任务：配置了自定义参数即走自定义通道
-        # embedding 任务：仅当官方密钥不可用时，回退到自定义通道
-        if is_embedding_task:
-            use_custom_channel = (
-                self.key_rotation_service is None
-                and bool(self.custom_chat_key)
-                and bool(debug_base_url or self.custom_chat_url)
-            )
-        else:
-            use_custom_channel = bool(self.custom_chat_key) and bool(
-                debug_base_url or self.custom_chat_url
-            )
+        # [逻辑分流] 决定是否使用自定义通道（embedding 永远走官方直连）
+        use_custom_channel = (not is_embedding_task) and bool(self.custom_chat_key) and bool(
+            debug_base_url or self.custom_chat_url
+        )
 
         # 定义一个简单的类来模拟 key_obj，用于自定义通道场景
         class MockKeyObj:
@@ -1740,10 +1731,8 @@ class GeminiService:
         log.info(f"已清除用户 {user_id} 在服务器 {guild_id} 的对话上下文")
 
     def is_available(self) -> bool:
-        """检查AI服务是否可用（官方密钥或自定义通道任一可用即可）。"""
-        if self.key_rotation_service is not None:
-            return True
-        return bool(self.custom_chat_key and self.custom_chat_url)
+        """检查AI服务是否可用"""
+        return self.key_rotation_service is not None
 
     @_api_key_handler
     async def generate_text_with_image(

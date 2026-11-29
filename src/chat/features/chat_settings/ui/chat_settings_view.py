@@ -18,7 +18,6 @@ from src.database.models import TokenUsage
 from datetime import datetime
 from src.chat.features.chat_settings.ui.vercel_gateway_settings_view import VercelGatewayProvidersView
 from src.chat.features.chat_settings.ui.components import PaginatedSelect
-from src.chat.services.event_service import event_service
 from src.chat.features.chat_settings.ui.ai_model_settings_modal import (
     AIModelSettingsModal,
 )
@@ -110,8 +109,6 @@ class ChatSettingsView(View):
         # 合并后的分页选择器：分类 + 频道
         self.entity_paginator: Optional[PaginatedSelect] = None
 
-        self.factions: Optional[List[Dict[str, Any]]] = None
-        self.selected_faction: Optional[str] = None
         self.token_usage: Optional[TokenUsage] = None
         self.dm_enabled: bool = True
         self.memory_injection_mode: str = _MEMORY_MODE_VECTOR_FALLBACK
@@ -129,9 +126,6 @@ class ChatSettingsView(View):
             self.token_usage = await token_usage_service.get_token_usage(
                 session, datetime.utcnow().date()
             )
-        self.factions = event_service.get_event_factions()
-        self.selected_faction = event_service.get_selected_faction()
-
         dm_raw = await self.service.db_manager.get_global_setting("global_dm_enabled")
         self.dm_enabled = dm_raw.lower() == "true" if dm_raw is not None else True
 
@@ -235,41 +229,13 @@ class ChatSettingsView(View):
             )
         )
 
-        # 第 1 行：活动派系选择器
-        if self.factions:
-            faction_options = [
-                SelectOption(
-                    label="无 / 默认",
-                    value="_default",
-                    default=self.selected_faction is None,
-                )
-            ]
-            for faction in self.factions:
-                is_selected = self.selected_faction == faction["faction_id"]
-                faction_options.append(
-                    SelectOption(
-                        label=f"{faction['faction_name']} ({faction['faction_id']})"[:100],
-                        value=faction["faction_id"],
-                        default=is_selected,
-                    )
-                )
-
-            faction_select = Select(
-                placeholder="设置当前活动派系人设...",
-                options=faction_options,
-                custom_id="faction_select",
-                row=1,
-            )
-            faction_select.callback = self.on_faction_select
-            self.add_item(faction_select)
-
-        # 第 2 行：分类/频道合并选择器
+        # 第 1 行：分类/频道合并选择器
         if self.entity_paginator:
-            self.add_item(self.entity_paginator.create_select(row=2))
+            self.add_item(self.entity_paginator.create_select(row=1))
 
-        # 第 3 行：分页按钮 + 模型 + Token
+        # 第 2 行：分页按钮 + 模型 + Token
         if self.entity_paginator:
-            for btn in self.entity_paginator.get_buttons(row=3):
+            for btn in self.entity_paginator.get_buttons(row=2):
                 self.add_item(btn)
 
         self.add_item(
@@ -277,7 +243,7 @@ class ChatSettingsView(View):
                 label="更换AI模型",
                 style=ButtonStyle.secondary,
                 custom_id="ai_model_settings",
-                row=3,
+                row=2,
             )
         )
         self.add_item(
@@ -285,17 +251,17 @@ class ChatSettingsView(View):
                 label="今日Token",
                 style=ButtonStyle.secondary,
                 custom_id="show_token_usage",
-                row=3,
+                row=2,
             )
         )
 
-        # 第 4 行：各类配置入口
+        # 第 3 行：各类配置入口
         self.add_item(
             Button(
                 label=f"记忆设置(每{self.summary_threshold}条)",
                 style=ButtonStyle.secondary,
                 custom_id="memory_settings",
-                row=4,
+                row=3,
             )
         )
         self.add_item(
@@ -303,7 +269,7 @@ class ChatSettingsView(View):
                 label="频道记忆",
                 style=ButtonStyle.secondary,
                 custom_id="channel_memory_settings",
-                row=4,
+                row=3,
             )
         )
         self.add_item(
@@ -311,7 +277,7 @@ class ChatSettingsView(View):
                 label="模型生成",
                 style=ButtonStyle.secondary,
                 custom_id="model_generation_settings",
-                row=4,
+                row=3,
             )
         )
         self.add_item(
@@ -319,7 +285,7 @@ class ChatSettingsView(View):
                 label="提示词配置",
                 style=ButtonStyle.secondary,
                 custom_id="prompt_config",
-                row=4,
+                row=3,
             )
         )
         self.add_item(
@@ -327,7 +293,7 @@ class ChatSettingsView(View):
                 label="切换TTS",
                 style=ButtonStyle.secondary,
                 custom_id="tts_settings",
-                row=4,
+                row=3,
             )
         )
 
@@ -449,21 +415,6 @@ class ChatSettingsView(View):
         await self.service.db_manager.set_global_setting(
             "global_dm_enabled", "true" if new_state else "false"
         )
-        await self._update_view(interaction)
-
-    async def on_faction_select(self, interaction: Interaction):
-        """处理派系选择事件。"""
-        if not interaction.data or "values" not in interaction.data:
-            await interaction.response.defer()
-            return
-
-        selected_faction_id = interaction.data["values"][0]
-
-        if selected_faction_id == "_default":
-            event_service.set_selected_faction(None)
-        else:
-            event_service.set_selected_faction(selected_faction_id)
-
         await self._update_view(interaction)
 
     async def on_entity_select(self, interaction: Interaction):
