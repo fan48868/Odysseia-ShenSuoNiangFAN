@@ -12,6 +12,7 @@ class AIModelSettingsModal(discord.ui.Modal):
         *,
         title: str,
         current_model: str,
+        summary_custom_type: str,
         summary_custom_url: str,
         summary_custom_api_key: str,
         summary_custom_model_name: str,
@@ -33,9 +34,18 @@ class AIModelSettingsModal(discord.ui.Modal):
         )
         self.add_item(self.model_input)
 
+        self.summary_custom_type_input = TextInput(
+            label="记忆总结接口类型",
+            placeholder="openai（OpenAI兼容）或 gemini（公益站）",
+            default=summary_custom_type or "openai",
+            required=False,
+            custom_id="summary_custom_type_input",
+        )
+        self.add_item(self.summary_custom_type_input)
+
         self.summary_custom_url_input = TextInput(
             label="记忆总结接口URL",
-            placeholder="OpenAI 兼容地址，如 https://api.xxx.com/v1",
+            placeholder="OpenAI 兼容地址，如 https://api.xxx.com/v1（gemini 类型可留空）",
             default=summary_custom_url,
             required=False,
             custom_id="summary_custom_url_input",
@@ -44,7 +54,7 @@ class AIModelSettingsModal(discord.ui.Modal):
 
         self.summary_custom_api_key_input = TextInput(
             label="记忆总结API Key",
-            placeholder="该接口对应的 key",
+            placeholder="该接口对应的 key（gemini 类型用公益站 key）",
             default=summary_custom_api_key,
             required=False,
             custom_id="summary_custom_api_key_input",
@@ -63,6 +73,7 @@ class AIModelSettingsModal(discord.ui.Modal):
     async def on_submit(self, interaction: Interaction):
         settings = {
             "ai_model": self.model_input.value.strip(),
+            "summary_custom_type": self.summary_custom_type_input.value.strip().lower(),
             "summary_custom_url": self.summary_custom_url_input.value.strip(),
             "summary_custom_api_key": self.summary_custom_api_key_input.value.strip(),
             "summary_custom_model_name": self.summary_custom_model_name_input.value.strip(),

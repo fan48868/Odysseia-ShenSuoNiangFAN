@@ -277,12 +277,13 @@ class ChatSettingsService:
         cfg = app_config.get_summary_custom_config()
         if cfg:
             return cfg
-        return {"base_url": "", "api_key": "", "model_name": ""}
+        return {"type": "openai", "base_url": "", "api_key": "", "model_name": ""}
 
     async def set_summary_custom_config(
-        self, base_url: str, api_key: str, model_name: str
+        self, summary_type: str, base_url: str, api_key: str, model_name: str
     ) -> bool:
         """持久化记忆总结的自定义端点配置到进程环境与根 .env 文件。"""
+        os.environ["SUMMARY_CUSTOM_TYPE"] = summary_type
         os.environ["SUMMARY_CUSTOM_URL"] = base_url
         os.environ["SUMMARY_CUSTOM_API_KEY"] = api_key
         os.environ["SUMMARY_CUSTOM_MODEL_NAME"] = model_name
@@ -291,6 +292,7 @@ class ChatSettingsService:
         try:
             os.makedirs(os.path.dirname(env_path), exist_ok=True)
             for key, value in (
+                ("SUMMARY_CUSTOM_TYPE", summary_type),
                 ("SUMMARY_CUSTOM_URL", base_url),
                 ("SUMMARY_CUSTOM_API_KEY", api_key),
                 ("SUMMARY_CUSTOM_MODEL_NAME", model_name),

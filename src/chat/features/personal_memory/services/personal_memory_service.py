@@ -13,6 +13,7 @@ from src.chat.config.chat_config import (
     GEMINI_SUMMARY_GEN_CONFIG,
     PERSONAL_MEMORY_CONFIG,
 )
+from src.chat.services.gemini_service import gemini_service
 from src.chat.features.personal_memory.services.personal_memory_vector_service import (
     personal_memory_vector_service,
 )
@@ -267,17 +268,24 @@ class PersonalMemoryService:
         summary_custom_config = get_summary_custom_config()
         if not summary_custom_config:
             log.error(
-                "未配置记忆总结自定义端点（SUMMARY_CUSTOM_URL / SUMMARY_CUSTOM_API_KEY / SUMMARY_CUSTOM_MODEL_NAME），跳过总结。user_id=%s",
+                "未配置记忆总结端点（SUMMARY_CUSTOM_TYPE / SUMMARY_CUSTOM_URL / SUMMARY_CUSTOM_API_KEY / SUMMARY_CUSTOM_MODEL_NAME），跳过总结。user_id=%s",
                 user_id,
             )
             return
 
         for attempt in range(max_retries):
-            ai_response = await self._generate_summary_with_custom_endpoint(
-                prompt=final_prompt,
-                generation_config=GEMINI_SUMMARY_GEN_CONFIG,
-                custom_config=summary_custom_config,
-            )
+            if summary_custom_config.get("type") == "gemini":
+                ai_response = await gemini_service.generate_simple_response(
+                    prompt=final_prompt,
+                    generation_config=GEMINI_SUMMARY_GEN_CONFIG,
+                    model_name=summary_custom_config["model_name"],
+                )
+            else:
+                ai_response = await self._generate_summary_with_custom_endpoint(
+                    prompt=final_prompt,
+                    generation_config=GEMINI_SUMMARY_GEN_CONFIG,
+                    custom_config=summary_custom_config,
+                )
 
             if ai_response:
                 break

@@ -43,17 +43,29 @@ GEMINI_MODEL = "gemini-2.5-flash"
 
 def get_summary_custom_config() -> Optional[Dict[str, str]]:
     """
-    记忆总结专用的自定义 OpenAI 兼容端点配置。
+    记忆总结专用的自定义端点配置。
 
-    需要同时配置 SUMMARY_CUSTOM_URL、SUMMARY_CUSTOM_API_KEY 和
-    SUMMARY_CUSTOM_MODEL_NAME，否则返回 None（总结将跳过）。
+    - SUMMARY_CUSTOM_TYPE=openai（默认）：OpenAI 兼容端点，走 /chat/completions，
+      需同时配置 SUMMARY_CUSTOM_URL / SUMMARY_CUSTOM_API_KEY / SUMMARY_CUSTOM_MODEL_NAME。
+    - SUMMARY_CUSTOM_TYPE=gemini：走 Gemini 公益站（CUSTOM_GEMINI_URL / CUSTOM_GEMINI_API_KEY），
+      只需配置 SUMMARY_CUSTOM_MODEL_NAME。
     """
+    summary_type = (
+        str(os.environ.get("SUMMARY_CUSTOM_TYPE", "openai") or "").strip().lower()
+    )
+    model_name = str(os.environ.get("SUMMARY_CUSTOM_MODEL_NAME", "") or "").strip()
+
+    if summary_type == "gemini":
+        if not model_name:
+            return None
+        return {"type": "gemini", "base_url": "", "api_key": "", "model_name": model_name}
+
     base_url = str(os.environ.get("SUMMARY_CUSTOM_URL", "") or "").strip()
     api_key = str(os.environ.get("SUMMARY_CUSTOM_API_KEY", "") or "").strip()
-    model_name = str(os.environ.get("SUMMARY_CUSTOM_MODEL_NAME", "") or "").strip()
     if not base_url or not api_key or not model_name:
         return None
     return {
+        "type": "openai",
         "base_url": base_url,
         "api_key": api_key,
         "model_name": model_name,

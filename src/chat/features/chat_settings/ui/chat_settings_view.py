@@ -539,21 +539,30 @@ class ChatSettingsView(View):
 
             normalized_model = "custom" if new_model.lower() == "custom" else new_model
 
+            custom_type = (settings.get("summary_custom_type") or "openai").strip().lower()
+            if custom_type not in {"openai", "gemini"}:
+                custom_type = "openai"
             custom_url = (settings.get("summary_custom_url") or "").strip()
             custom_key = (settings.get("summary_custom_api_key") or "").strip()
             custom_model_name = (settings.get("summary_custom_model_name") or "").strip()
             custom_persisted = await self.service.set_summary_custom_config(
-                custom_url, custom_key, custom_model_name
+                custom_type, custom_url, custom_key, custom_model_name
             )
 
-            if custom_url and custom_key and custom_model_name:
+            if custom_type == "gemini":
+                custom_note = (
+                    f"✅ 记忆总结走 Gemini 公益站（`{custom_model_name}`）"
+                    if custom_model_name
+                    else "⚠️ 未填模型名，总结将被跳过"
+                )
+            elif custom_url and custom_key and custom_model_name:
                 custom_note = (
                     f"✅ 记忆总结自定义端点已保存（`{custom_model_name}`）"
                     if custom_persisted
                     else "⚠️ 记忆总结自定义端点仅对当前进程生效（`.env` 写入失败）"
                 )
             else:
-                custom_note = "⚠️ 记忆总结自定义端点未填完整，总结将被跳过"
+                custom_note = "⚠️ 记忆总结端点未填完整，总结将被跳过"
 
             # custom 模型：立即切换，然后弹出可选配置提示
             if normalized_model == "custom":
@@ -588,6 +597,7 @@ class ChatSettingsView(View):
         modal = AIModelSettingsModal(
             title="更换全局AI模型",
             current_model=current_model,
+            summary_custom_type=summary_custom.get("type", "openai"),
             summary_custom_url=summary_custom.get("base_url", ""),
             summary_custom_api_key=summary_custom.get("api_key", ""),
             summary_custom_model_name=summary_custom.get("model_name", ""),
