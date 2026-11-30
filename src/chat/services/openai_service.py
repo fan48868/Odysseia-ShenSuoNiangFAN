@@ -211,12 +211,12 @@ class OpenAIService:
         """
         对“网络层请求失败”(httpx.RequestError) 与 429 限流自动重试。
 
-        - 最多尝试 3 次，重试间隔固定 8 秒
+        - 最多尝试 3 次，重试间隔固定 2 秒
         - httpx.RequestError（连接/超时/DNS/TLS 等）与 429 均视为失败并重试
         - 最后一次仍失败则抛出，由上层统一 return 错误信息
         """
         max_attempts = 3
-        retry_delay_seconds = 8
+        retry_delay_seconds = 2
 
         for attempt in range(max_attempts):
             try:

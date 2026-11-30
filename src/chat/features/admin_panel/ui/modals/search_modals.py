@@ -49,8 +49,30 @@ class ConfirmEditMemoryView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ):
         """Opens the EditMemoryModal."""
+        from src.chat.cogs.memory_commands import (
+            _MEMORY_PAGE_CHAR_LIMIT,
+            PagedMemoryPreviewView,
+        )
+
+        summary = self.memory_summary or ""
+        if len(summary) > _MEMORY_PAGE_CHAR_LIMIT:
+            preview_view = PagedMemoryPreviewView(
+                actor_user_id=interaction.user.id,
+                target_user_id=self.user_id,
+                summary_snapshot=summary,
+                allow_admin=True,
+            )
+            await interaction.response.send_message(
+                f"记忆摘要超过 {_MEMORY_PAGE_CHAR_LIMIT} 字符，已切换为分页预览。",
+                embed=preview_view.build_embed(),
+                view=preview_view,
+                ephemeral=True,
+            )
+            preview_view.message = await interaction.original_response()
+            return
+
         modal = EditMemoryModal(
-            self.db_view, self.user_id, self.member_name, self.memory_summary
+            self.db_view, self.user_id, self.member_name, summary
         )
         await interaction.response.send_modal(modal)
 

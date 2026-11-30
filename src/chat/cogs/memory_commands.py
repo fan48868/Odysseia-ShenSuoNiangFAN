@@ -11,6 +11,7 @@ from src.chat.features.personal_memory.services.personal_memory_vector_service i
     personal_memory_vector_service,
 )
 from src.config import DEVELOPER_USER_IDS
+from src.chat.utils.text_pagination import split_text_into_pages
 from src.database.database import AsyncSessionLocal
 from src.database.models import CommunityMemberProfile
 
@@ -18,7 +19,10 @@ log = logging.getLogger(__name__)
 
 _LONG_TERM_HEADER = "### 长期记忆"
 _RECENT_HEADER = "### 近期动态"
-_MEMORY_PAGE_CHAR_LIMIT = 4000
+# 单页上限略低于 Discord 的 4000 限制，给编辑留出余量；超出即自动分页
+_MEMORY_PAGE_CHAR_LIMIT = 3500
+# Discord Modal TextInput 的硬上限
+_DISCORD_TEXT_LIMIT = 4000
 _MEMORY_PREVIEW_TIMEOUT = 300
 
 _BULLET_ITEM_RE = re.compile(r"^[-*•]\s*(.+)$")
@@ -69,48 +73,7 @@ def _split_memory_summary_into_pages(
     summary: str,
     max_chars: int = _MEMORY_PAGE_CHAR_LIMIT,
 ) -> list[str]:
-    if max_chars <= 0:
-        raise ValueError("分页长度必须大于 0。")
-
-    if summary == "":
-        return [""]
-
-    pages: list[str] = []
-    current_chunks: list[str] = []
-    current_len = 0
-
-    for segment in summary.splitlines(keepends=True) or [summary]:
-        if len(segment) <= max_chars:
-            if current_len + len(segment) <= max_chars:
-                current_chunks.append(segment)
-                current_len += len(segment)
-            else:
-                if current_chunks:
-                    pages.append("".join(current_chunks))
-                current_chunks = [segment]
-                current_len = len(segment)
-            continue
-
-        if current_chunks:
-            pages.append("".join(current_chunks))
-            current_chunks = []
-            current_len = 0
-
-        start = 0
-        while start < len(segment):
-            chunk = segment[start : start + max_chars]
-            start += max_chars
-
-            if len(chunk) == max_chars:
-                pages.append(chunk)
-            else:
-                current_chunks = [chunk]
-                current_len = len(chunk)
-
-    if current_chunks or not pages:
-        pages.append("".join(current_chunks))
-
-    return pages
+    return split_text_into_pages(summary, max_chars)
 
 
 def _replace_memory_page(
@@ -532,15 +495,15 @@ class UserEditMemoryModal(discord.ui.Modal, title="编辑个人记忆"):
         self.actor_user_id = actor_user_id
         self.target_user_id = target_user_id
 
-        # 截断过长的记忆以防止 API 报错 (Discord 限制为 4000 字符)
+        # 超过单页上限的分页编辑由 PagedMemoryPreviewView 处理，这里只是兜底
         default_value = current_memory
         warning_msg = None
-        if len(default_value) > _MEMORY_PAGE_CHAR_LIMIT:
+        if len(default_value) > _DISCORD_TEXT_LIMIT:
             warning_msg = (
                 f"记忆摘要过长 ({len(default_value)} 字符)，"
-                f"已截断至 {_MEMORY_PAGE_CHAR_LIMIT} 字符。"
+                f"已截断至 {_DISCORD_TEXT_LIMIT} 字符。"
             )
-            default_value = default_value[:_MEMORY_PAGE_CHAR_LIMIT]
+            default_value = default_value[:_DISCORD_TEXT_LIMIT]
 
         self.memory_input = discord.ui.TextInput(
             label="个人记忆摘要",
@@ -548,7 +511,7 @@ class UserEditMemoryModal(discord.ui.Modal, title="编辑个人记忆"):
             placeholder="在这里输入你的个人记忆...",
             default=default_value,
             required=False,
-            max_length=_MEMORY_PAGE_CHAR_LIMIT,
+            max_length=_DISCORD_TEXT_LIMIT,
         )
         self.add_item(self.memory_input)
 
@@ -636,11 +599,13 @@ class PagedMemoryPreviewView(discord.ui.View):
         actor_user_id: int,
         target_user_id: int,
         summary_snapshot: str,
+        allow_admin: bool = False,
     ):
         super().__init__(timeout=_MEMORY_PREVIEW_TIMEOUT)
         self.actor_user_id = actor_user_id
         self.target_user_id = target_user_id
         self.summary_snapshot = summary_snapshot
+        self.allow_admin = allow_admin
         self.pages = _split_memory_summary_into_pages(summary_snapshot)
         self.current_page = 0
         self.message: discord.Message | None = None
@@ -799,7 +764,7 @@ class EditMemoryPageModal(discord.ui.Modal):
             style=discord.TextStyle.paragraph,
             default=current_page_text,
             required=False,
-            max_length=_MEMORY_PAGE_CHAR_LIMIT,
+            max_length=_DISCORD_TEXT_LIMIT,
         )
         self.add_item(self.page_input)
 
@@ -807,7 +772,9 @@ class EditMemoryPageModal(discord.ui.Modal):
         if not interaction.user or interaction.user.id != self.actor_user_id:
             await interaction.response.send_message("❌ 这不是你的操作面板。", ephemeral=True)
             return
-        if not _can_manage_memory(self.actor_user_id, self.target_user_id):
+        if not self.preview_view.allow_admin and not _can_manage_memory(
+            self.actor_user_id, self.target_user_id
+        ):
             await interaction.response.send_message("❌ 你没有权限修改该用户的记忆。", ephemeral=True)
             return
 
@@ -1342,7 +1309,7 @@ class MemoryView(discord.ui.View):
                 summary_snapshot=current_memory,
             )
             await interaction.response.send_message(
-                content="记忆摘要超过 4000 字符，已切换为分页预览。",
+                content=f"记忆摘要超过 {_MEMORY_PAGE_CHAR_LIMIT} 字符，已切换为分页预览。",
                 embed=preview_view.build_embed(),
                 view=preview_view,
                 ephemeral=True,

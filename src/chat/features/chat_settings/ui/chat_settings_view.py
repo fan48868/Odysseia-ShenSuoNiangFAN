@@ -37,10 +37,10 @@ from src.chat.features.chat_settings.ui.prompt_config_view import (
 
 _GLOBAL_TTS_MODE_KEY = "global_tts_mode"
 _MEMORY_INJECTION_MODE_KEY = "memory_injection_mode"
-_MEMORY_MODE_VECTOR = "vector"          # 向量召回：Top20相关 + 随机10条
-_MEMORY_MODE_VECTOR_FALLBACK = "vector_fallback"  # 向量召回 + 兜底：超时自动回退到直接注入
+_MEMORY_MODE_VECTOR = "vector"          # 向量召回：前N条固定 + 其余向量召回（失败自动回退）
 _MEMORY_MODE_DIRECT = "direct"          # 直接注入：不走向量，直接从摘要提取
 _MEMORY_MODE_NONE = "none"              # 不注入：跳过个人记忆注入
+_LEGACY_MEMORY_MODE_VECTOR_FALLBACK = "vector_fallback"  # 旧值，读取时兼容为 vector
 
 _WORLD_BOOK_SEARCH_KEY = "world_book_search_enabled"
 _TTS_MODE_LEGACY = "legacy"  # tts_tool (edge_tts)
@@ -111,7 +111,7 @@ class ChatSettingsView(View):
 
         self.token_usage: Optional[TokenUsage] = None
         self.dm_enabled: bool = True
-        self.memory_injection_mode: str = _MEMORY_MODE_VECTOR_FALLBACK
+        self.memory_injection_mode: str = _MEMORY_MODE_VECTOR
         self.world_book_enabled: bool = True
         self.summary_enabled: bool = True
         self.summary_threshold: int = 30
@@ -130,8 +130,11 @@ class ChatSettingsView(View):
         self.dm_enabled = dm_raw.lower() == "true" if dm_raw is not None else True
 
         mem_raw = await self.service.db_manager.get_global_setting(_MEMORY_INJECTION_MODE_KEY)
-        if mem_raw and mem_raw.strip() in {_MEMORY_MODE_VECTOR, _MEMORY_MODE_VECTOR_FALLBACK, _MEMORY_MODE_DIRECT, _MEMORY_MODE_NONE}:
-            self.memory_injection_mode = mem_raw.strip()
+        mem_mode = (mem_raw or "").strip()
+        if mem_mode == _LEGACY_MEMORY_MODE_VECTOR_FALLBACK:
+            mem_mode = _MEMORY_MODE_VECTOR
+        if mem_mode in {_MEMORY_MODE_VECTOR, _MEMORY_MODE_DIRECT, _MEMORY_MODE_NONE}:
+            self.memory_injection_mode = mem_mode
 
         wb_raw = await self.service.db_manager.get_global_setting(_WORLD_BOOK_SEARCH_KEY)
         self.world_book_enabled = (wb_raw or "true").strip().lower() == "true"
@@ -216,7 +219,6 @@ class ChatSettingsView(View):
         )
         _mem_short = {
             _MEMORY_MODE_VECTOR: "向量",
-            _MEMORY_MODE_VECTOR_FALLBACK: "向量+兜底",
             _MEMORY_MODE_DIRECT: "直接注入",
             _MEMORY_MODE_NONE: "不注入",
         }
@@ -387,8 +389,8 @@ class ChatSettingsView(View):
 
     async def on_memory_mode_cycle(self, interaction: Interaction):
         """循环切换记忆注入模式。"""
-        modes = [_MEMORY_MODE_VECTOR, _MEMORY_MODE_VECTOR_FALLBACK, _MEMORY_MODE_DIRECT, _MEMORY_MODE_NONE]
-        current_idx = modes.index(self.memory_injection_mode) if self.memory_injection_mode in modes else 1
+        modes = [_MEMORY_MODE_VECTOR, _MEMORY_MODE_DIRECT, _MEMORY_MODE_NONE]
+        current_idx = modes.index(self.memory_injection_mode) if self.memory_injection_mode in modes else 0
         new_mode = modes[(current_idx + 1) % len(modes)]
         await self.service.db_manager.set_global_setting(_MEMORY_INJECTION_MODE_KEY, new_mode)
         self.memory_injection_mode = new_mode

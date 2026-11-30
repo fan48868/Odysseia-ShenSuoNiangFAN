@@ -716,7 +716,7 @@ class PromptService:
             final_conversation.append({"role": "model", "parts": ["我想起来了。"]})
 
         # 读取记忆注入模式（从数据库 global_settings）
-        _mem_mode = "vector_fallback"  # 默认
+        _mem_mode = "vector"  # 默认
         try:
             from src.chat.features.chat_settings.services.chat_settings_service import (
                 chat_settings_service,
@@ -724,9 +724,11 @@ class PromptService:
             mem_mode_raw = await chat_settings_service.db_manager.get_global_setting(
                 "memory_injection_mode"
             )
-            _mem_mode = (mem_mode_raw or "vector_fallback").strip().lower()
-            if _mem_mode not in {"vector", "vector_fallback", "direct", "none"}:
-                _mem_mode = "vector_fallback"
+            _mem_mode = (mem_mode_raw or "vector").strip().lower()
+            if _mem_mode == "vector_fallback":  # 旧值兼容
+                _mem_mode = "vector"
+            if _mem_mode not in {"vector", "direct", "none"}:
+                _mem_mode = "vector"
         except Exception:
             pass
 
@@ -768,9 +770,36 @@ class PromptService:
             use_long_term_fallback = True
             fallback_reason = "direct_mode"
         else:
-            # vector 或 vector_fallback 模式
+            # vector 模式：长期记忆前 N 条直接注入，其余条目再走向量召回
             use_long_term_fallback = rag_timeout_fallback
             fallback_reason = "rag_timeout" if rag_timeout_fallback else "none"
+            direct_texts: set[str] = set()
+
+            _direct_count = 10
+            try:
+                _direct_count = int(
+                    chat_config.PERSONAL_MEMORY_CONFIG.get("vector_direct_inject_count", 10)
+                )
+            except Exception:
+                pass
+
+            if personal_summary and isinstance(personal_summary, str) and _direct_count > 0:
+                try:
+                    from src.chat.features.personal_memory.services.personal_memory_vector_service import (
+                        personal_memory_vector_service,
+                    )
+
+                    _items = personal_memory_vector_service.parse_personal_summary(
+                        personal_summary
+                    )
+                    for _it in _items[:_direct_count]:
+                        _mem_text = str(_it.get("memory_text") or "").strip()
+                        if not _mem_text:
+                            continue
+                        long_term_lines.append(f"- [固定] {_mem_text}")
+                        direct_texts.add(_mem_text)
+                except Exception as e:
+                    log.warning(f"提取固定注入的长期记忆失败: {e}", exc_info=True)
 
             if not use_long_term_fallback and user_id and query_text_for_retrieval:
                 try:
@@ -785,21 +814,21 @@ class PromptService:
                         discord_id=user_id,
                         query_text=query_text_for_retrieval,
                         query_embedding=retrieval_query_embedding,
+                        exclude_memory_texts=direct_texts,
                     )
                     if not long_term_vector_search_succeeded:
-                        # vector_fallback 模式下才回退，vector 模式下不回退
-                        if _mem_mode == "vector_fallback":
-                            use_long_term_fallback = True
-                            fallback_reason = "vector_search_failed"
+                        use_long_term_fallback = True
+                        fallback_reason = "vector_search_failed"
                 except Exception as e:
                     log.warning(f"长期记忆向量召回失败: {e}", exc_info=True)
                     long_term_hits = []
-                    if _mem_mode == "vector_fallback":
-                        use_long_term_fallback = True
-                        fallback_reason = "vector_search_exception"
+                    use_long_term_fallback = True
+                    fallback_reason = "vector_search_exception"
 
         if use_long_term_fallback:
             fallback_source = "none"
+            # 回退到直接注入时清空已固定的条目，避免重复
+            long_term_lines = []
 
             # 兜底优先级 1：从 personal_summary 提取长期记忆
             # 这里不要用正则做强约束（标题行可能是“### 长期记忆（共xx条）”等），改为复用向量同步的解析器，保证一致性。
@@ -953,7 +982,8 @@ class PromptService:
                     )
                 else:
                     blocks.append(
-                        "【长期记忆（Top20相关 + 随机10条）】\n" + "\n".join(long_term_lines)
+                        "【长期记忆（固定前缀 + 其余相关/随机召回）】\n"
+                        + "\n".join(long_term_lines)
                     )
             if recent_dynamics_text:
                 blocks.append(f"【近期动态】\n{recent_dynamics_text}")

@@ -31,6 +31,7 @@ from src.chat.features.tools.services.user_tool_settings_service import (
     user_tool_settings_service,
 )
 from src.chat.utils.database import chat_db_manager
+from src.chat.utils.text_pagination import split_text_into_pages
 
 
 if TYPE_CHECKING:
@@ -503,6 +504,71 @@ class LeaderboardButton(ShopButton["SimpleShopView"]):
         await interaction.response.edit_message(embeds=[embed], view=leaderboard_view)
 
 
+# Embed description 的 Discord 上限是 4096，留一点余量
+_SUMMARY_EMBED_CHAR_LIMIT = 4000
+
+
+class SummaryPagesView(discord.ui.View):
+    """个人记忆摘要分页（午后闲谈等场景，避免超过 Embed 字符上限）。"""
+
+    def __init__(self, author_id: int, title: str, description: str):
+        super().__init__(timeout=300)
+        self.author_id = author_id
+        self.title = title
+        self.pages = split_text_into_pages(description, _SUMMARY_EMBED_CHAR_LIMIT)
+        self.current_page = 0
+
+        self.prev_button = discord.ui.Button(
+            label="上一页", style=discord.ButtonStyle.secondary, emoji="⏪", row=0
+        )
+        self.prev_button.callback = self.go_to_previous_page
+        self.add_item(self.prev_button)
+
+        self.next_button = discord.ui.Button(
+            label="下一页", style=discord.ButtonStyle.secondary, emoji="⏩", row=0
+        )
+        self.next_button.callback = self.go_to_next_page
+        self.add_item(self.next_button)
+
+        self._sync_button_state()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user and interaction.user.id == self.author_id:
+            return True
+        await interaction.response.send_message("❌ 这不是你的操作面板。", ephemeral=True)
+        return False
+
+    def _sync_button_state(self) -> None:
+        self.prev_button.disabled = self.current_page <= 0
+        self.next_button.disabled = self.current_page >= len(self.pages) - 1
+
+    def build_embed(self) -> discord.Embed:
+        self._sync_button_state()
+        page_text = self.pages[self.current_page]
+        embed = discord.Embed(
+            title=self.title,
+            description=page_text or "​",
+            color=discord.Color.blue(),
+        )
+        embed.set_footer(
+            text=(
+                f"第 {self.current_page + 1} / {len(self.pages)} 页"
+                f" | 本页 {len(page_text)} 字符"
+            )
+        )
+        return embed
+
+    async def go_to_previous_page(self, interaction: discord.Interaction):
+        if self.current_page > 0:
+            self.current_page -= 1
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def go_to_next_page(self, interaction: discord.Interaction):
+        if self.current_page < len(self.pages) - 1:
+            self.current_page += 1
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+
 class PurchaseButton(ShopButton["SimpleShopView"]):
     """购买所选商品的按钮。"""
 
@@ -622,12 +688,23 @@ class PurchaseButton(ShopButton["SimpleShopView"]):
         if success and item.get("effect_id") == TOILET_FILTER_ITEM_EFFECT_ID:
             await self.send_toilet_status_panel(interaction)
         elif success and embed_data:
-            embed = discord.Embed(
-                title=embed_data["title"],
-                description=embed_data["description"],
-                color=discord.Color.blue(),
-            )
-            await interaction.followup.send(message, embed=embed, ephemeral=True)
+            description = embed_data["description"]
+            if len(description) > _SUMMARY_EMBED_CHAR_LIMIT:
+                pages_view = SummaryPagesView(
+                    author_id=interaction.user.id,
+                    title=embed_data["title"],
+                    description=description,
+                )
+                await interaction.followup.send(
+                    message, embed=pages_view.build_embed(), view=pages_view, ephemeral=True
+                )
+            else:
+                embed = discord.Embed(
+                    title=embed_data["title"],
+                    description=description,
+                    color=discord.Color.blue(),
+                )
+                await interaction.followup.send(message, embed=embed, ephemeral=True)
         elif success and cg_url:
             # 购买成功且有CG图片URL，显示提示和图片链接
             final_message = f"{message}\n\n{cg_url}"

@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from src.database.database import AsyncSessionLocal
 from src.chat.services.gemini_service import gemini_service
+from src.chat.config.chat_config import PERSONAL_MEMORY_CONFIG
 
 log = logging.getLogger(__name__)
 
@@ -14,14 +15,21 @@ log = logging.getLogger(__name__)
 class PersonalMemorySearchService:
     """
     从 community.personal_memory_chunks 中召回个人记忆条目：
-    - 先根据 query 取最相关 Top20
-    - 再随机补 5 条（排除 Top20，避免重复）
-    返回总计最多 25 条，用于 Prompt 注入。
+    - 先根据 query 取最相关 TopK（PERSONAL_MEMORY_CONFIG.vector_recall_top_k）
+    - 再随机补 K 条（vector_recall_random_k，排除 TopK，避免重复）
+    返回用于 Prompt 注入的记忆条目，可额外排除已被固定注入的条目。
     """
 
-    def __init__(self):
-        self.top_k_relevant = 20
-        self.top_k_random = 5
+    def _get_recall_limits(self) -> tuple[int, int]:
+        try:
+            top_k = int(PERSONAL_MEMORY_CONFIG.get("vector_recall_top_k", 20))
+        except Exception:
+            top_k = 20
+        try:
+            random_k = int(PERSONAL_MEMORY_CONFIG.get("vector_recall_random_k", 10))
+        except Exception:
+            random_k = 10
+        return max(0, top_k), max(0, random_k)
 
     @staticmethod
     def _vector_to_pg_str(vec: List[float]) -> str:
@@ -33,6 +41,7 @@ class PersonalMemorySearchService:
         discord_id: int | str,
         query_text: str,
         query_embedding: Optional[List[float]] = None,
+        exclude_memory_texts: Optional[set[str] | List[str]] = None,
     ) -> tuple[List[Dict[str, Any]], bool]:
         """
         返回 (hits, search_succeeded)。
@@ -75,6 +84,11 @@ class PersonalMemorySearchService:
         query_vector_str = self._vector_to_pg_str(query_embedding)
         discord_id_str = str(discord_id)
 
+        excluded_texts = {
+            str(t).strip() for t in (exclude_memory_texts or []) if str(t).strip()
+        }
+        top_k_relevant, top_k_random = self._get_recall_limits()
+
         # 1) TopK relevant
         relevant_sql = text(
             """
@@ -107,15 +121,21 @@ class PersonalMemorySearchService:
         """
 
         async with AsyncSessionLocal() as session:
+            # 多取一些候选，过滤掉已固定注入的条目后再截断
             relevant_res = await session.execute(
                 relevant_sql,
                 {
                     "query_vector": query_vector_str,
                     "discord_id": discord_id_str,
-                    "top_k": self.top_k_relevant,
+                    "top_k": top_k_relevant + len(excluded_texts),
                 },
             )
-            relevant_rows = [dict(row._mapping) for row in relevant_res.fetchall()]
+            relevant_rows = [
+                dict(row._mapping)
+                for row in relevant_res.fetchall()
+                if str(row._mapping.get("memory_text") or "").strip()
+                not in excluded_texts
+            ][:top_k_relevant]
             relevant_ids = [
                 int(r["id"]) for r in relevant_rows if r.get("id") is not None
             ]
@@ -129,9 +149,17 @@ class PersonalMemorySearchService:
             random_sql = text(random_sql_template.format(excluded_clause=excluded_clause))
             random_res = await session.execute(
                 random_sql,
-                {"discord_id": discord_id_str, "random_k": self.top_k_random},
+                {
+                    "discord_id": discord_id_str,
+                    "random_k": top_k_random + len(excluded_texts),
+                },
             )
-            random_rows = [dict(row._mapping) for row in random_res.fetchall()]
+            random_rows = [
+                dict(row._mapping)
+                for row in random_res.fetchall()
+                if str(row._mapping.get("memory_text") or "").strip()
+                not in excluded_texts
+            ][:top_k_random]
 
         hits: List[Dict[str, Any]] = []
         for idx, r in enumerate(relevant_rows, start=1):
@@ -166,11 +194,13 @@ class PersonalMemorySearchService:
         discord_id: int | str,
         query_text: str,
         query_embedding: Optional[List[float]] = None,
+        exclude_memory_texts: Optional[set[str] | List[str]] = None,
     ) -> List[Dict[str, Any]]:
         hits, _ = await self.search_with_status(
             discord_id=discord_id,
             query_text=query_text,
             query_embedding=query_embedding,
+            exclude_memory_texts=exclude_memory_texts,
         )
         return hits
 

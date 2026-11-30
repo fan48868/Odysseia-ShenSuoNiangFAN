@@ -589,9 +589,11 @@ class ChatService:
         mem_mode_raw = await chat_settings_service.db_manager.get_global_setting(
             "memory_injection_mode"
         )
-        mem_mode = (mem_mode_raw or "vector_fallback").strip().lower()
-        if mem_mode not in {"vector", "vector_fallback", "direct", "none"}:
-            mem_mode = "vector_fallback"
+        mem_mode = (mem_mode_raw or "vector").strip().lower()
+        if mem_mode == "vector_fallback":  # 旧值兼容
+            mem_mode = "vector"
+        if mem_mode not in {"vector", "direct", "none"}:
+            mem_mode = "vector"
 
         # 读取世界书向量搜索开关（控制世界书+其他人名片向量搜索）
         wb_raw = await chat_settings_service.db_manager.get_global_setting(
