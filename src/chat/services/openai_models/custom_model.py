@@ -573,6 +573,30 @@ class CustomModelClient:
 
         return cls._has_meaningful_sse_output(payload)
 
+    @classmethod
+    def _extract_sse_error_status(cls, line: str) -> Optional[int]:
+        """从 SSE 的 data 行里提取 error.code（如 429），无则返回 None。"""
+        stripped = str(line or "").strip()
+        if not stripped.startswith("data:"):
+            return None
+
+        payload_str = stripped[5:].strip()
+        if not payload_str or payload_str == "[DONE]":
+            return None
+
+        try:
+            payload = json.loads(payload_str)
+        except json.JSONDecodeError:
+            return None
+
+        if not isinstance(payload, dict):
+            return None
+
+        error = payload.get("error")
+        if isinstance(error, dict) and isinstance(error.get("code"), int):
+            return error["code"]
+        return None
+
     @staticmethod
     def _build_sse_log_sample(line: str, *, max_length: int = 240) -> str:
         stripped = str(line or "").strip()
@@ -2076,6 +2100,22 @@ class CustomModelClient:
                             break
 
                         used_streaming = True
+
+                        # 流式响应体内嵌的 429/5xx 错误也视为失败，抛给外层重试
+                        error_status = self._extract_sse_error_status(stripped)
+                        if error_status is not None and (
+                            error_status == 429 or 500 <= error_status < 600
+                        ):
+                            synthetic_response = httpx.Response(
+                                status_code=error_status,
+                                request=current_response.request,
+                                content=stripped.encode("utf-8"),
+                            )
+                            raise httpx.HTTPStatusError(
+                                f"{error_status} upstream error in streaming body",
+                                request=current_response.request,
+                                response=synthetic_response,
+                            )
 
                         if len(sse_line_samples) < 5:
                             sample = self._build_sse_log_sample(stripped)
