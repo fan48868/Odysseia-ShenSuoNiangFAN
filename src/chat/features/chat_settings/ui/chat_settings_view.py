@@ -1,12 +1,11 @@
 import discord
-from discord.ui import View, Button, Select
+from discord.ui import View, Button, ChannelSelect
 from discord import (
     ButtonStyle,
-    SelectOption,
     Interaction,
     CategoryChannel,
 )
-from typing import List, Optional, Dict, Any
+from typing import Optional, Dict, Any
 
 from src.chat.features.chat_settings.services.chat_settings_service import (
     chat_settings_service,
@@ -17,16 +16,13 @@ from src.database.database import AsyncSessionLocal
 from src.database.models import TokenUsage
 from datetime import datetime
 from src.chat.features.chat_settings.ui.vercel_gateway_settings_view import VercelGatewayProvidersView
-from src.chat.features.chat_settings.ui.components import PaginatedSelect
-from src.chat.features.chat_settings.ui.ai_model_settings_modal import (
-    AIModelSettingsModal,
-)
 from src.chat.features.chat_settings.ui.config_edit_modal import ConfigEditModal
+from src.chat.features.chat_settings.ui.ai_model_settings_flow import (
+    open_chat_model_select_modal,
+    open_summary_model_settings_modal,
+)
 from src.chat.features.personal_memory.services.personal_memory_service import (
     personal_memory_service,
-)
-from src.chat.features.chat_settings.ui.custom_model_config_view import (
-    CustomModelConfigView,
 )
 from src.chat.features.chat_settings.ui.ai_reply_regex_settings_view import (
     AIReplyRegexSettingsView,
@@ -106,9 +102,6 @@ class ChatSettingsView(View):
         self.model_usage_counts: Dict[str, int] = {}
         self.message: Optional[discord.Message] = None
 
-        # 合并后的分页选择器：分类 + 频道
-        self.entity_paginator: Optional[PaginatedSelect] = None
-
         self.token_usage: Optional[TokenUsage] = None
         self.dm_enabled: bool = True
         self.memory_injection_mode: str = _MEMORY_MODE_VECTOR
@@ -144,7 +137,6 @@ class ChatSettingsView(View):
 
         self.summary_threshold = personal_memory_service.get_summary_threshold()
 
-        self._create_paginators()
         self._create_view_items()
 
     @classmethod
@@ -153,31 +145,6 @@ class ChatSettingsView(View):
         view = cls(interaction)
         await view._initialize()
         return view
-
-    def _create_paginators(self):
-        """创建分页器实例（合并分类 + 频道）。"""
-        if not self.guild:
-            return
-
-        options: List[SelectOption] = []
-
-        # 分类
-        for c in sorted(self.guild.categories, key=lambda c: c.position):
-            label = f"【分类】{c.name}"
-            options.append(SelectOption(label=label[:100], value=str(c.id)))
-
-        # 频道（文本频道）
-        for c in sorted(self.guild.text_channels, key=lambda c: c.position):
-            label = f"【频道】{c.name}"
-            options.append(SelectOption(label=label[:100], value=str(c.id)))
-
-        self.entity_paginator = PaginatedSelect(
-            placeholder="选择一个分类/频道进行设置...",
-            custom_id_prefix="entity_select",
-            options=options,
-            on_select_callback=self.on_entity_select,
-            label_prefix="列表",
-        )
 
     def _create_view_items(self):
         """根据当前设置创建并添加所有UI组件。"""
@@ -231,20 +198,33 @@ class ChatSettingsView(View):
             )
         )
 
-        # 第 1 行：分类/频道合并选择器
-        if self.entity_paginator:
-            self.add_item(self.entity_paginator.create_select(row=1))
+        # 第 1 行：分类/频道选择器（Discord 原生，支持搜索，无需分页）
+        entity_select = ChannelSelect(
+            placeholder="选择要设置的分类/频道（可输入搜索）...",
+            custom_id="entity_select",
+            channel_types=[
+                discord.ChannelType.category,
+                discord.ChannelType.text,
+            ],
+            row=1,
+        )
+        entity_select.callback = self.on_entity_select
+        self.add_item(entity_select)
 
-        # 第 2 行：分页按钮 + 模型 + Token
-        if self.entity_paginator:
-            for btn in self.entity_paginator.get_buttons(row=2):
-                self.add_item(btn)
-
+        # 第 2 行：模型/记忆总结接口 + Token
         self.add_item(
             Button(
-                label="更换AI模型",
+                label="更换模型",
                 style=ButtonStyle.secondary,
                 custom_id="ai_model_settings",
+                row=2,
+            )
+        )
+        self.add_item(
+            Button(
+                label="记忆总结接口",
+                style=ButtonStyle.secondary,
+                custom_id="summary_model_settings",
                 row=2,
             )
         )
@@ -312,16 +292,10 @@ class ChatSettingsView(View):
             await self.on_global_toggle(interaction)
         elif custom_id == "global_dm_toggle":
             await self.on_global_dm_toggle(interaction)
-        elif (
-            self.entity_paginator
-            and custom_id
-            and self.entity_paginator.handle_pagination(custom_id)
-        ):
-            # 分页时只更新视图组件，不重新初始化（避免 current_page 被重置）
-            self._create_view_items()
-            await interaction.response.edit_message(view=self)
         elif custom_id == "ai_model_settings":
-            await self.on_ai_model_settings(interaction)
+            await open_chat_model_select_modal(interaction)
+        elif custom_id == "summary_model_settings":
+            await open_summary_model_settings_modal(interaction)
         elif custom_id == "show_token_usage":
             await self.on_show_token_usage(interaction)
         elif custom_id == "memory_settings":
@@ -522,91 +496,6 @@ class ChatSettingsView(View):
             if not interaction.response.is_done():
                 await interaction.response.defer()
             await interaction.followup.send(f"❌ 保存设置时出错: {e}", ephemeral=True)
-
-    async def on_ai_model_settings(self, interaction: Interaction):
-        """打开AI模型设置模态框。"""
-        current_model = await self.service.get_current_ai_model()
-        summary_custom = await self.service.get_summary_custom_config()
-        available_models = self.service.get_available_ai_models()
-
-        async def modal_callback(
-            modal_interaction: Interaction, settings: Dict[str, Any]
-        ):
-            new_model = (settings.get("ai_model") or "").strip()
-            if not new_model:
-                await modal_interaction.response.send_message(
-                    "❌ 没有选择任何模型。", ephemeral=True
-                )
-                return
-
-            normalized_model = "custom" if new_model.lower() == "custom" else new_model
-
-            custom_type = (settings.get("summary_custom_type") or "openai").strip().lower()
-            if custom_type not in {"openai", "gemini"}:
-                custom_type = "openai"
-            custom_url = (settings.get("summary_custom_url") or "").strip()
-            custom_key = (settings.get("summary_custom_api_key") or "").strip()
-            custom_model_name = (settings.get("summary_custom_model_name") or "").strip()
-            custom_persisted = await self.service.set_summary_custom_config(
-                custom_type, custom_url, custom_key, custom_model_name
-            )
-
-            if custom_type == "gemini":
-                custom_note = (
-                    f"✅ 记忆总结走 Gemini 公益站（`{custom_model_name}`）"
-                    if custom_model_name
-                    else "⚠️ 未填模型名，总结将被跳过"
-                )
-            elif custom_url and custom_key and custom_model_name:
-                custom_note = (
-                    f"✅ 记忆总结自定义端点已保存（`{custom_model_name}`）"
-                    if custom_persisted
-                    else "⚠️ 记忆总结自定义端点仅对当前进程生效（`.env` 写入失败）"
-                )
-            else:
-                custom_note = "⚠️ 记忆总结端点未填完整，总结将被跳过"
-
-            # custom 模型：立即切换，然后弹出可选配置提示
-            if normalized_model == "custom":
-                await self.service.set_ai_model("custom")
-                view = CustomModelConfigView(
-                    opener_user_id=modal_interaction.user.id,
-                    settings_service=self.service,
-                )
-                await modal_interaction.response.send_message(
-                    (
-                        "✅ 已切换到 **custom** 聊天模型。\n"
-                        f"- 聊天模型: `custom`\n"
-                        f"- {custom_note}\n"
-                        "可以配置 `CUSTOM_MODEL_URL` / `CUSTOM_MODEL_API_KEY` / `CUSTOM_MODEL_NAME`。\n"
-                        "`CUSTOM_MODEL_API_KEY` 支持直接填写 key，或填写 `/data/*.json` 文件路径（会自动映射到 `/app/data`）。"
-                    ),
-                    view=view,
-                    ephemeral=True,
-                )
-                return
-
-            await self.service.set_ai_model(normalized_model)
-            await modal_interaction.response.send_message(
-                (
-                    "✅ 已成功切换聊天模型。\n"
-                    f"- 聊天模型: `{normalized_model}`\n"
-                    f"- {custom_note}"
-                ),
-                ephemeral=True,
-            )
-
-        modal = AIModelSettingsModal(
-            title="更换全局AI模型",
-            current_model=current_model,
-            summary_custom_type=summary_custom.get("type", "openai"),
-            summary_custom_url=summary_custom.get("base_url", ""),
-            summary_custom_api_key=summary_custom.get("api_key", ""),
-            summary_custom_model_name=summary_custom.get("model_name", ""),
-            available_models=available_models,
-            on_submit_callback=modal_callback,
-        )
-        await interaction.response.send_modal(modal)
 
     async def on_summary_toggle(self, interaction: Interaction):
         """切换记忆总结总开关。"""

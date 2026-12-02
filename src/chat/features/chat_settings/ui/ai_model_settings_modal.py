@@ -4,18 +4,14 @@ from discord.ui import TextInput
 from typing import Callable, Awaitable, Dict, Any, List
 
 
-class AIModelSettingsModal(discord.ui.Modal):
-    """一个用于选择聊天AI模型与记忆总结自定义端点的模态框。"""
+class ChatModelSelectModal(discord.ui.Modal):
+    """只负责选择聊天AI模型的模态框。"""
 
     def __init__(
         self,
         *,
         title: str,
         current_model: str,
-        summary_custom_type: str,
-        summary_custom_url: str,
-        summary_custom_api_key: str,
-        summary_custom_model_name: str,
         available_models: List[str],
         on_submit_callback: Callable[[Interaction, Dict[str, Any]], Awaitable[None]],
     ):
@@ -33,6 +29,28 @@ class AIModelSettingsModal(discord.ui.Modal):
             custom_id="ai_model_input",
         )
         self.add_item(self.model_input)
+
+    async def on_submit(self, interaction: Interaction):
+        await self.on_submit_callback(
+            interaction, {"ai_model": self.model_input.value.strip()}
+        )
+
+
+class SummaryModelSettingsModal(discord.ui.Modal):
+    """只负责配置记忆总结接口的模态框。"""
+
+    def __init__(
+        self,
+        *,
+        title: str,
+        summary_custom_type: str,
+        summary_custom_url: str,
+        summary_custom_api_key: str,
+        summary_custom_model_name: str,
+        on_submit_callback: Callable[[Interaction, Dict[str, Any]], Awaitable[None]],
+    ):
+        super().__init__(title=title)
+        self.on_submit_callback = on_submit_callback
 
         self.summary_custom_type_input = TextInput(
             label="记忆总结接口类型",
@@ -72,7 +90,6 @@ class AIModelSettingsModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: Interaction):
         settings = {
-            "ai_model": self.model_input.value.strip(),
             "summary_custom_type": self.summary_custom_type_input.value.strip().lower(),
             "summary_custom_url": self.summary_custom_url_input.value.strip(),
             "summary_custom_api_key": self.summary_custom_api_key_input.value.strip(),
