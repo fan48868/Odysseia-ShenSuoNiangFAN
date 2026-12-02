@@ -151,7 +151,7 @@ class ChatSettingsView(View):
         self.clear_items()
 
         # 第 0 行：快捷开关
-        global_chat_enabled = self.settings.get("global", {}).get("chat_enabled", True)
+        global_chat_enabled = self.settings.get("global", {}).get("chat_enabled", False)
         self.add_item(
             Button(
                 label=f"聊天: {'开' if global_chat_enabled else '关'}",
@@ -377,7 +377,7 @@ class ChatSettingsView(View):
         view.message = await interaction.original_response()
 
     async def on_global_toggle(self, interaction: Interaction):
-        current_state = self.settings.get("global", {}).get("chat_enabled", True)
+        current_state = self.settings.get("global", {}).get("chat_enabled", False)
         new_state = not current_state
         if not self.guild:
             return
@@ -467,13 +467,13 @@ class ChatSettingsView(View):
                 entity_name = entity.name if entity else f"ID: {entity_id}"
 
             is_chat_enabled = settings.get("is_chat_enabled")
-            enabled_str = "继承"
+            enabled_str = "继承（默认关闭）"
             if is_chat_enabled is True:
                 enabled_str = "✅ 开启"
             if is_chat_enabled is False:
                 enabled_str = "❌ 关闭"
 
-            active_chat_cache_str = "继承"
+            active_chat_cache_str = "默认关闭"
             active_chat_cache_enabled = settings.get("active_chat_cache_enabled")
             if active_chat_cache_enabled is True:
                 active_chat_cache_str = "✅ 开启"
@@ -556,7 +556,11 @@ class ChatSettingsView(View):
         cfg = self.service.get_channel_memory_config()
         fields = [
             ("raw_history_limit", "原始消息读取条数", cfg.get("raw_history_limit", 30)),
-            ("formatted_history_limit", "模型读取条数", cfg.get("formatted_history_limit", 30)),
+            (
+                "formatted_history_limit",
+                "模型读取条数(缓存+历史)",
+                cfg.get("formatted_history_limit", 30),
+            ),
         ]
 
         async def modal_callback(modal_interaction: Interaction, values: Dict[str, str]):

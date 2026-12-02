@@ -64,7 +64,7 @@ class ChatSettingsService:
             "global": {
                 "chat_enabled": global_config_row["chat_enabled"]
                 if global_config_row
-                else True,
+                else False,
             },
             "channels": {
                 config["entity_id"]: {
@@ -102,9 +102,9 @@ class ChatSettingsService:
         return bool(value) if value is not None else False
 
     async def is_chat_globally_enabled(self, guild_id: int) -> bool:
-        """检查聊天功能是否在服务器内全局开启。"""
+        """检查聊天功能是否在服务器内全局开启（未配置时默认关闭）。"""
         config = await self.db_manager.get_global_chat_config(guild_id)
-        return config["chat_enabled"] if config else True
+        return config["chat_enabled"] if config else False
 
     async def is_global_dm_enabled(self) -> bool:
         """检查机器人私信功能是否全局开启。"""
@@ -145,11 +145,11 @@ class ChatSettingsService:
         )
 
     async def get_effective_channel_config(
-        self, channel: discord.abc.GuildChannel
+        self, channel: discord.abc.GuildChannel | discord.Thread
     ) -> Dict[str, Any]:
         """
         获取频道的最终生效配置。
-        优先级: 帖子特定设置 > 父频道设置 > 分类设置 > 全局默认
+        优先级: 帖子特定设置 > 父频道设置 > 分类设置 > 全局默认（默认关闭）
         """
         guild_id = channel.guild.id
         channel_id = channel.id
@@ -163,9 +163,9 @@ class ChatSettingsService:
                 channel.category_id if hasattr(channel, "category_id") else None
             )
 
-        # 默认配置
+        # 默认配置：未显式开启时视为关闭
         effective_config = {
-            "is_chat_enabled": True,
+            "is_chat_enabled": False,
         }
 
         # 1. 获取分类配置

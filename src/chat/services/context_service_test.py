@@ -279,15 +279,18 @@ class ContextServiceTest:
         self.active_flush_tasks: Dict[int, asyncio.Task] = {}
         self.high_priority_channels: Set[int] = set()
 
-        self.MAX_CACHE_SIZE = max(
-            1,
-            int(chat_config.CHANNEL_MEMORY_CONFIG.get("formatted_history_limit", 20)),
-        )
-
         if bot:
             log.info("ContextServiceTest 已通过构造函数设置 bot 实例。")
         else:
             log.warning("ContextServiceTest 初始化时未收到有效的 bot 实例。")
+
+    @property
+    def MAX_CACHE_SIZE(self) -> int:
+        """缓存容量跟随「模型读取条数」实时变化，运行中修改也立即生效。"""
+        return max(
+            1,
+            int(chat_config.CHANNEL_MEMORY_CONFIG.get("formatted_history_limit", 20)),
+        )
 
     def set_bot(self, bot: commands.Bot):
         """在 bot 重建后刷新内部引用，复用已有缓存。"""

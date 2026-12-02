@@ -298,7 +298,7 @@ class ChatDatabaseManager:
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS global_chat_config (
                     guild_id INTEGER PRIMARY KEY,
-                    chat_enabled BOOLEAN NOT NULL DEFAULT 1
+                    chat_enabled BOOLEAN NOT NULL DEFAULT 0
                 );
             """)
 

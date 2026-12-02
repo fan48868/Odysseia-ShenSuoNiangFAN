@@ -326,25 +326,32 @@ class ChatService:
         执行前置检查，判断消息是否应该被处理，以避免不必要的"输入中"状态。
         """
         author = message.author
+        is_dm = message.guild is None
         guild_id = message.guild.id if message.guild else 0
 
-        # 1. 全局聊天开关检查
-        if not await chat_settings_service.is_chat_globally_enabled(guild_id):
-            log.info(f"服务器 {guild_id} 全局聊天已禁用，跳过前置检查。")
-            return False
+        # 私信不受服务器聊天开关影响，由 global_dm_enabled 单独控制
+        if not is_dm:
+            # 1. 全局聊天开关检查（默认关闭，需在 /聊天设置 中手动开启）
+            if not await chat_settings_service.is_chat_globally_enabled(guild_id):
+                log.info(f"服务器 {guild_id} 全局聊天已禁用，跳过前置检查。")
+                return False
 
-        # 2. 频道/分类设置检查
-        effective_config = {}
-        if isinstance(message.channel, discord.abc.GuildChannel):
-            effective_config = await chat_settings_service.get_effective_channel_config(
-                message.channel
-            )
+            # 2. 频道/分类/帖子设置检查（默认关闭，需显式开启）
+            effective_config = {}
+            if isinstance(
+                message.channel, (discord.abc.GuildChannel, discord.Thread)
+            ):
+                effective_config = (
+                    await chat_settings_service.get_effective_channel_config(
+                        message.channel
+                    )
+                )
 
-        if not effective_config.get("is_chat_enabled", True):
-            log.info(
-                f"频道 {message.channel.id} 聊天已禁用，跳过前置检查。"
-            )
-            return False
+            if not effective_config.get("is_chat_enabled", False):
+                log.info(
+                    f"频道 {message.channel.id} 聊天已禁用，跳过前置检查。"
+                )
+                return False
 
         # 3. 黑名单检查
         if await chat_db_manager.is_user_blacklisted(author.id, guild_id):

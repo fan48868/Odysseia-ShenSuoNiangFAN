@@ -302,8 +302,8 @@ PERSONAL_MEMORY_CONFIG = {
 
 # --- 频道记忆功能 ---
 CHANNEL_MEMORY_CONFIG = {
-    "raw_history_limit": 30,  # 从Discord API获取的原始消息数量
-    "formatted_history_limit": 30,  # 格式化为AI模型可用的对话历史消息数量
+    "raw_history_limit": 30,  # 旧版 context_service 从 Discord API 读取的原始消息数量（当前聊天链路不再使用）
+    "formatted_history_limit": 30,  # 发送给模型的对话历史条数上限；优先读缓存，不够再从 API 补。主动/引用缓存每频道也最多保留这么多条
 }
 
 

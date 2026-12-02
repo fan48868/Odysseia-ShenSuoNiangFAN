@@ -72,7 +72,7 @@ class ChannelConfigBot(discord.Client):
         if global_config:
             print(f"  聊天启用: {'✓' if global_config['chat_enabled'] else '✗'}")
         else:
-            print("  使用默认配置（聊天启用）")
+            print("  使用默认配置（聊天禁用）")
 
         channel_configs = await self.db_manager.get_all_channel_configs_for_guild(
             self.guild_id
@@ -104,12 +104,12 @@ class ChannelConfigBot(discord.Client):
                 if active_cache is True
                 else "✗"
                 if active_cache is False
-                else "（继承）"
+                else "（默认关闭）"
             )
 
             print(f"\n  [{entity_type.upper()}] {prefix}{name} (ID: {entity_id})")
             print(
-                f"    聊天: {'✓' if config['is_chat_enabled'] else '✗' if config['is_chat_enabled'] is not None else '（继承）'}"
+                f"    聊天: {'✓' if config['is_chat_enabled'] else '✗' if config['is_chat_enabled'] is not None else '（继承，默认关闭）'}"
             )
             if entity_type == "channel":
                 print(f"    主动聊天缓存: {active_cache_text}")
@@ -204,7 +204,7 @@ class ChannelConfigBot(discord.Client):
         print(f"\n【设置{field_label}】")
         print("1. 启用")
         print("2. 禁用")
-        print("3. 继承（清除设置）")
+        print("3. 继承（清除设置，默认关闭）")
 
         choice = input("请选择 (1-3): ").strip()
         if choice not in {"1", "2", "3"}:

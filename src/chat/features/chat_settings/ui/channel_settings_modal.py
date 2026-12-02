@@ -35,7 +35,7 @@ class ChatSettingsModal(discord.ui.Modal):
             enabled_str = str(v).lower() if (v := current_config.get("is_chat_enabled")) is not None else ""
             self.enabled_input = discord.ui.TextInput(
                 label=f"[{entity_name}] 是否开启聊天",
-                placeholder="true / false / 留空以继承",
+                placeholder="true / false / 留空以继承（默认关闭）",
                 default=enabled_str,
                 required=False,
                 row=0
@@ -52,7 +52,7 @@ class ChatSettingsModal(discord.ui.Modal):
             )
             self.active_chat_cache_enabled_input = discord.ui.TextInput(
                 label="主动聊天缓存",
-                placeholder="true / false / 留空",
+                placeholder="true / false / 留空（默认关闭）",
                 default=active_cache_enabled_str,
                 required=False,
                 row=1,

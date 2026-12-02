@@ -30,9 +30,25 @@ class CoinCog(commands.Cog):
             return
 
         try:
+            # 1. 主动缓存开关
             if not await chat_settings_service.is_active_chat_cache_enabled(
                 message.channel
             ):
+                return
+
+            # 2. 全局聊天总开关（关掉后不再缓存）
+            if not await chat_settings_service.is_chat_globally_enabled(
+                message.guild.id
+            ):
+                return
+
+            # 3. 频道/分类/帖子自身的聊天开关（默认关闭）
+            effective_config = (
+                await chat_settings_service.get_effective_channel_config(
+                    message.channel
+                )
+            )
+            if not effective_config.get("is_chat_enabled", False):
                 return
 
             await get_context_service().record_message_for_active_cache(message)
