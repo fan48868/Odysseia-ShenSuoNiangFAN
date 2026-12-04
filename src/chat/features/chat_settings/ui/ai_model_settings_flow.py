@@ -3,7 +3,7 @@
 
 聊天设置面板与 `/更换模型` 斜杠命令共用这里的流程：
 - `open_chat_model_select_modal`：聊天设置面板用，选择聊天AI模型（选 custom 时进入自定义模型配置入口）。
-- `open_custom_model_config_modal`：`/更换模型` 命令用，直接打开自定义模型配置，保存后自动切换到 custom。
+- `open_custom_model_config_view`：`/更换模型` 命令用，切到 custom 并直接打开配置页面（含已保存预设）。
 - `open_summary_model_settings_modal`：配置记忆总结接口。
 """
 
@@ -75,16 +75,28 @@ async def open_chat_model_select_modal(interaction: Interaction) -> None:
     await interaction.response.send_modal(modal)
 
 
-async def open_custom_model_config_modal(interaction: Interaction) -> None:
-    """直接打开自定义模型（custom）配置窗口，保存后自动切换到 custom。
+async def open_custom_model_config_view(interaction: Interaction) -> None:
+    """切换到 custom 并直接打开自定义模型配置页面（预设下拉 + 参数配置入口）。
 
-    `/更换模型` 斜杠命令使用这个入口，不再先弹“模型选择 / custom 页面”。
+    `/更换模型` 斜杠命令使用这个入口：跳过“选择全局模型 → 输入 custom”两步，
+    直接到达带「选择已保存的预设...」的 custom 配置页面。
     """
+    service = chat_settings_service
+    await service.set_ai_model("custom")
     view = CustomModelConfigView(
         opener_user_id=interaction.user.id,
-        settings_service=chat_settings_service,
+        settings_service=service,
     )
-    await view.on_open(interaction, switch_to_custom=True)
+    await interaction.response.send_message(
+        (
+            "✅ 已切换到 **custom** 聊天模型。\n"
+            "- 聊天模型: `custom`\n"
+            "可以配置 `CUSTOM_MODEL_URL` / `CUSTOM_MODEL_API_KEY` / `CUSTOM_MODEL_NAME`。\n"
+            "`CUSTOM_MODEL_API_KEY` 支持直接填写 key，或填写 `/data/*.json` 文件路径（会自动映射到 `/app/data`）。"
+        ),
+        view=view,
+        ephemeral=True,
+    )
 
 
 async def open_summary_model_settings_modal(interaction: Interaction) -> None:
