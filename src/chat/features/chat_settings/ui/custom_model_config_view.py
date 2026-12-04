@@ -616,7 +616,9 @@ class CustomModelConfigView(_OwnedView):
             timeout=self.timeout or 180,
         )
 
-    async def on_open(self, interaction: Interaction) -> None:
+    async def on_open(
+        self, interaction: Interaction, *, switch_to_custom: bool = False
+    ) -> None:
         current_settings = CustomModelConfigRuntime.read_current_settings()
 
         async def _on_submit(modal_interaction: Interaction, settings: Dict[str, Any]):
@@ -632,8 +634,18 @@ class CustomModelConfigView(_OwnedView):
                 )
                 return
 
+            if switch_to_custom:
+                await self.settings_service.set_ai_model("custom")
+
             await modal_interaction.response.send_message(
-                CustomModelConfigRuntime.build_result_message(result),
+                CustomModelConfigRuntime.build_result_message(
+                    result,
+                    heading=(
+                        "✅ 已切换到 **custom** 聊天模型并更新配置。"
+                        if switch_to_custom
+                        else "✅ 已更新 custom 模型配置并生效。"
+                    ),
+                ),
                 view=self._build_save_view(result.settings),
                 ephemeral=True,
             )

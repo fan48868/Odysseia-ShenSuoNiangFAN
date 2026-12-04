@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """AI 模型相关设置流程。
 
-聊天设置面板里的“更换模型 / 记忆总结接口”和 `/更换模型` 斜杠命令共用这里：
-- `open_chat_model_select_modal`：更换聊天AI模型（选择 custom 时继续进入自定义模型配置）。
+聊天设置面板与 `/更换模型` 斜杠命令共用这里的流程：
+- `open_chat_model_select_modal`：聊天设置面板用，选择聊天AI模型（选 custom 时进入自定义模型配置入口）。
+- `open_custom_model_config_modal`：`/更换模型` 命令用，直接打开自定义模型配置，保存后自动切换到 custom。
 - `open_summary_model_settings_modal`：配置记忆总结接口。
 """
 
@@ -23,7 +24,7 @@ from src.chat.features.chat_settings.ui.custom_model_config_view import (
 
 
 async def open_chat_model_select_modal(interaction: Interaction) -> None:
-    """打开聊天模型选择模态框（聊天设置按钮与 `/更换模型` 命令共用）。"""
+    """打开聊天模型选择模态框（聊天设置面板的「更换模型」按钮使用）。"""
     service = chat_settings_service
     current_model = await service.get_current_ai_model()
     available_models = service.get_available_ai_models()
@@ -72,6 +73,18 @@ async def open_chat_model_select_modal(interaction: Interaction) -> None:
         on_submit_callback=modal_callback,
     )
     await interaction.response.send_modal(modal)
+
+
+async def open_custom_model_config_modal(interaction: Interaction) -> None:
+    """直接打开自定义模型（custom）配置窗口，保存后自动切换到 custom。
+
+    `/更换模型` 斜杠命令使用这个入口，不再先弹“模型选择 / custom 页面”。
+    """
+    view = CustomModelConfigView(
+        opener_user_id=interaction.user.id,
+        settings_service=chat_settings_service,
+    )
+    await view.on_open(interaction, switch_to_custom=True)
 
 
 async def open_summary_model_settings_modal(interaction: Interaction) -> None:

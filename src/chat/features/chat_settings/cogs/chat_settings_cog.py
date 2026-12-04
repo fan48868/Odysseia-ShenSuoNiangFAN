@@ -4,7 +4,7 @@ from discord import app_commands
 
 from src.chat.features.chat_settings.ui.chat_settings_view import ChatSettingsView
 from src.chat.features.chat_settings.ui.ai_model_settings_flow import (
-    open_chat_model_select_modal,
+    open_custom_model_config_modal,
 )
 from src import config
 
@@ -70,12 +70,12 @@ class ChatSettingsCog(commands.Cog):
         message = await interaction.original_response()
         view.message = message
 
-    @app_commands.command(name="更换模型", description="更换全局聊天AI模型")
+    @app_commands.command(name="更换模型", description="直接配置自定义(custom)聊天模型")
     @app_commands.guild_only()
     @app_commands.check(is_authorized)
     async def change_ai_model(self, interaction: discord.Interaction):
-        """独立的更换AI模型命令，直接打开模型选择模态框。"""
-        await open_chat_model_select_modal(interaction)
+        """独立的更换模型命令：直接打开自定义模型配置窗口。"""
+        await open_custom_model_config_modal(interaction)
 
 
 async def setup(bot: commands.Bot):
